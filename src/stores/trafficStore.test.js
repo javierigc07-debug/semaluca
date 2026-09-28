@@ -101,6 +101,28 @@ describe('trafficStore', () => {
       expect(store.lightApproachMap[1]).toBe('N')
     })
 
+    it('añadir una fase peatonal a una plantilla no cambia de brazo a los vehiculares', () => {
+      store.loadPreset('advanced-4')
+      store.addPhase()
+      store.phases.at(-1).signals.push({ id: 'p', lights: '5, 6, 7, 8', type: 'Crosswalk' })
+      expect(store.lightApproachMap).toMatchObject({ 1: 'N', 2: 'S', 3: 'E', 4: 'W' })
+      expect(store.validationErrors).toEqual([])
+    })
+
+    it('una plantilla con más luces de las declaradas actualiza el conteo', () => {
+      store.lightsCount = 2
+      store.loadPreset('advanced-4')
+      expect(store.lightsCount).toBe(4)
+      expect(store.lightApproachMap).toEqual({ 1: 'N', 2: 'S', 3: 'E', 4: 'W' })
+    })
+
+    it('applyConfig carga la configuración recomendada', () => {
+      store.applyConfig({ lightsCount: 2, lightApproaches: { 1: 'E', 2: 'W' }, phases: [{ id: 'a', name: 'A', greenTime: 9, signals: [] }] })
+      expect(store.lightsCount).toBe(2)
+      expect(store.lightApproachMap).toEqual({ 1: 'E', 2: 'W' })
+      expect(store.phases).toHaveLength(1)
+    })
+
     it('se guardan y se cargan con el proyecto', () => {
       store.setIntersectionType('4-way')
       store.setLightApproach(3, 'S')

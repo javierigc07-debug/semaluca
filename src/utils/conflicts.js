@@ -92,16 +92,25 @@ export function getLightCount(lightsCount, phases) {
 
 // { [idLuz]: 'N' | 'E' | 'S' | 'W' }. Por defecto las luces se reparten en
 // bloques entre los brazos; `lightApproaches` guarda lo que el usuario cambie.
+// Las luces del paso 1 (lightsCount) forman un reparto y las que se añaden
+// después en las fases con IDs mayores forman otro aparte, para que escribir
+// una luz nueva no cambie de brazo a las que ya estaban.
 export function getLightApproaches({ intersectionType, lightsCount, phases, lightApproaches = {} }) {
   const legs = getLegs(intersectionType)
-  const groups = splitIntoGroups(getLightCount(lightsCount, phases), legs.length)
+  const total = getLightCount(lightsCount, phases)
+  const base = Math.max(0, Math.min(Number(lightsCount) || 0, total))
+  const groups = splitIntoGroups(base, legs.length)
+  const extra = splitIntoGroups(total - base, legs.length)
   const result = {}
-  groups.forEach((ids, g) => {
-    for (const id of ids) {
+  const assign = (ids, g, offset) => {
+    for (const rel of ids) {
+      const id = rel + offset
       const override = lightApproaches[id]
       result[id] = legs.includes(override) ? override : legs[g]
     }
-  })
+  }
+  groups.forEach((ids, g) => assign(ids, g, 0))
+  extra.forEach((ids, g) => assign(ids, g, base))
   return result
 }
 

@@ -1,60 +1,77 @@
 <script setup>
 import { useTrafficStore } from '../stores/trafficStore'
-import { computed } from 'vue'
+import BrandMark from './BrandMark.vue'
 
 const store = useTrafficStore()
 
 const steps = [
-  { num: 1, title: 'Plantilla' },
-  { num: 2, title: 'Global' },
+  { num: 1, title: 'Tipo de cruce' },
+  { num: 2, title: 'Tiempos globales' },
   { num: 3, title: 'Fases' },
-  { num: 4, title: 'Exportar' }
+  { num: 4, title: 'Código Lua' }
 ]
 
-const progressWidth = computed(() => {
-  return ((store.currentStep - 1) / (steps.length - 1)) * 100 + '%'
-})
-
 const goHome = () => {
-  if (confirm("¿Estás seguro de que quieres volver al inicio? Se podría perder el progreso no guardado.")) {
+  if (confirm('¿Volver al inicio? Perderás lo que no hayas guardado.')) {
     store.currentStep = 0
   }
 }
 </script>
 
 <template>
-  <header v-if="store.currentStep > 0" class="w-full py-2 mb-4 border-b border-white/5 flex justify-between items-center z-20">
-    <button @click="goHome" class="flex items-center gap-3 hover:opacity-80 transition-opacity text-left">
-      <div class="w-10 h-10 bg-accent-yellow/20 rounded-xl flex items-center justify-center">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-accent-yellow" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-        </svg>
-      </div>
-      <div>
-        <h2 class="text-xl font-bold text-white tracking-tight leading-tight">Semaluca</h2>
-      </div>
-    </button>
+  <header v-if="store.currentStep > 0" class="sticky top-0 z-30 border-b border-asphalt-700 bg-asphalt-900/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3 sm:gap-8 sm:px-6">
+      <button @click="goHome" class="shrink-0 rounded-md" title="Volver al inicio">
+        <BrandMark class="hidden md:inline-flex" />
+        <BrandMark class="md:hidden" :with-name="false" />
+      </button>
 
-    <!-- Stepper -->
-    <div class="flex-1 max-w-2xl mx-12 relative">
-      <div class="absolute top-5 left-0 w-full h-1 bg-dark-800 -translate-y-1/2 rounded-full z-0"></div>
-      <div class="absolute top-5 left-0 h-1 bg-accent-yellow -translate-y-1/2 rounded-full transition-all duration-500 ease-out z-0" :style="{ width: progressWidth }"></div>
-      
-      <div class="relative flex justify-between w-full z-10">
-        <div v-for="step in steps" :key="step.num" class="flex flex-col items-center gap-2">
-          <div 
-            class="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all duration-300 relative z-10"
-            :class="[
-              store.currentStep >= step.num ? 'bg-accent-yellow text-white shadow-[0_0_15px_rgba(245,158,11,0.5)]' : 'bg-dark-800 text-slate-500 border border-white/10'
-            ]"
-          >
-            {{ step.num }}
-          </div>
-          <span class="text-xs font-medium" :class="store.currentStep >= step.num ? 'text-white' : 'text-slate-500'">
-            {{ step.title }}
-          </span>
-        </div>
-      </div>
+      <!-- Progreso como línea de carril: continua lo hecho, discontinua lo que falta -->
+      <nav aria-label="Pasos" class="min-w-0 flex-1">
+        <ol class="flex items-center">
+          <li v-for="(step, i) in steps" :key="step.num" class="flex items-center" :class="i < steps.length - 1 ? 'flex-1' : ''">
+            <button
+              @click="store.currentStep = step.num"
+              class="group flex shrink-0 items-center gap-2 rounded-md py-1 pr-1"
+              :aria-current="store.currentStep === step.num ? 'step' : undefined"
+            >
+              <span
+                class="num flex h-7 w-7 items-center justify-center rounded-full text-sm font-semibold transition-colors"
+                :class="store.currentStep === step.num
+                  ? 'bg-pole text-asphalt-950'
+                  : store.currentStep > step.num
+                    ? 'border-2 border-pole text-pole'
+                    : 'border-2 border-asphalt-600 text-paint-faint group-hover:border-paint-faint'"
+              >
+                <svg v-if="store.currentStep > step.num" viewBox="0 0 16 16" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
+                <template v-else>{{ step.num }}</template>
+              </span>
+              <span
+                class="whitespace-nowrap text-sm font-semibold"
+                :class="[
+                  store.currentStep === step.num ? 'text-paint' : 'hidden text-paint-dim group-hover:text-paint lg:inline',
+                ]"
+              >{{ step.title }}</span>
+            </button>
+            <span
+              v-if="i < steps.length - 1"
+              class="mx-2 h-[3px] flex-1 rounded-full sm:mx-3"
+              :class="store.currentStep > step.num ? 'bg-pole' : 'lane-dash'"
+              aria-hidden="true"
+            ></span>
+          </li>
+        </ol>
+      </nav>
+
+      <p class="hidden shrink-0 text-right text-sm text-paint-dim sm:block">
+        Ciclo <span class="num font-semibold text-paint">{{ store.totalCycleTime }} s</span>
+      </p>
     </div>
   </header>
 </template>
+
+<style scoped>
+.lane-dash {
+  background: repeating-linear-gradient(90deg, #464b50 0 10px, transparent 10px 17px);
+}
+</style>

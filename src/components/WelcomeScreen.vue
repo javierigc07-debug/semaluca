@@ -1,7 +1,14 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import { useTrafficStore } from '../stores/trafficStore'
 import { useAuthStore } from '../stores/authStore'
+import { buildSequence, buildRedStates } from '../utils/sequence'
+import { lampState, signalTypeFor, groupBySide } from '../utils/lamps'
+import { useCycleClock } from '../utils/useCycleClock'
+import { useInstallPrompt } from '../utils/useInstallPrompt'
+import BrandMark from './BrandMark.vue'
+import IntersectionMap from './IntersectionMap.vue'
+import TimingDiagram from './TimingDiagram.vue'
 
 const store = useTrafficStore()
 const authStore = useAuthStore()
@@ -16,12 +23,7 @@ const goToLogin = () => {
 }
 
 const goToDashboard = () => {
-  if (authStore.isAdmin) {
-    store.currentStep = -1
-  } else {
-    // If we had a specific user dashboard we would go there, otherwise we just start wizard
-    store.currentStep = 1 
-  }
+  store.currentStep = authStore.isAdmin ? -1 : 1
 }
 
 const startWizard = () => {
@@ -34,386 +36,277 @@ const loadProject = (id) => {
 }
 
 const deleteProject = (id) => {
-  if(confirm("¿Estás seguro de eliminar este proyecto guardado?")) {
-    store.deleteConfig(id)
+  if (confirm('¿Borrar este proyecto guardado? No se puede deshacer.')) {
+    store.deleteSavedConfig(id)
   }
 }
 
-const features = [
+const TYPE_NAMES = { '4-way': 'Cruce en cruz', '3-way': 'Cruce en T', custom: 'Personalizado' }
+
+// Cruce de ejemplo de la portada: recto y giro a la izquierda por cada eje,
+// con el mismo motor de secuencia que usa el Lua exportado
+const demo = {
+  hardwareModel: 'DgA3',
+  globalSettings: { globalYellowTime: 3, globalRedTime: 2 },
+  phases: [
+    { name: 'Norte y Sur', greenTime: 10, signals: [{ lights: '1, 2', type: 'Full' }] },
+    { name: 'Giros Norte y Sur', greenTime: 5, signals: [{ lights: '5, 6', type: 'Left' }] },
+    { name: 'Este y Oeste', greenTime: 10, signals: [{ lights: '3, 4', type: 'Full' }] },
+    { name: 'Giros Este y Oeste', greenTime: 5, signals: [{ lights: '7, 8', type: 'Left' }] }
+  ]
+}
+const demoSides = groupBySide({ 1: 'N', 5: 'N', 2: 'S', 6: 'S', 3: 'E', 7: 'E', 4: 'W', 8: 'W' })
+const demoSteps = computed(() => buildSequence(demo))
+const demoRed = buildRedStates(demo.phases)
+const { currentStep: demoStep, timeRemaining, elapsed } = useCycleClock(demoSteps)
+const demoPhase = computed(() => demoStep.value?.phaseIndex ?? 0)
+const demoLamp = id => lampState(demoStep.value, demoRed, id)
+const demoType = id => signalTypeFor(demo.phases, demoPhase.value, id)
+const STEP_WORDS = { green: 'en verde', blink: 'flecha intermitente', yellow: 'en ámbar', red: 'despeje en rojo' }
+
+const steps = [
+  { title: 'Tipo de cruce', text: 'Cruce en cruz, en T o personalizado, y cuántos semáforos tiene.' },
+  { title: 'Tiempos globales', text: 'Ámbar, rojo de despeje y un modo nocturno que sigue la hora del juego.' },
+  { title: 'Fases', text: 'Qué luces se encienden juntas y cuánto dura cada verde. Si dos movimientos se cruzan, te avisa.' },
+  { title: 'Código Lua', text: 'Revisa el ciclo en la simulación y copia el programa. Si algo falla en la computadora, pasa a modo de emergencia.' }
+]
+
+const controllers = [
   {
-    title: 'Generador Lua a Medida',
-    desc: 'Motor de compilación ultraligero que traduce tus parámetros en código nativo de OpenComputers, libre de dependencias y listo para ejecutar.',
-    icon: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4'
+    name: 'CTe 05', tag: 'Avanzado', image: '/modelos/cte05-cerrado.webp', inside: '/modelos/cte05-abierto.webp',
+    desc: 'De 2 a 8 fases, con fase peatonal programable. Lo configuras desde la app de Semaluca, en la computadora o en tu Android.',
+    specs: ['App de Semaluca para Android', 'Módulos extraíbles', 'Estabilizador de voltaje']
   },
   {
-    title: 'Mapeo Preciso',
-    desc: 'Soporte total para todas las configuraciones de semaforos y señales peatonales.',
-    icon: 'M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7'
+    name: 'DgA3', tag: 'Básico', image: '/modelos/dga3.webp',
+    desc: 'De 2 a 6 fases. Se programa en sitio con su teclado y pantalla digital.',
+    specs: ['Programación en sitio', 'Módulos reemplazables']
   },
   {
-    title: 'Arquitectura Segura',
-    desc: 'Sistema envuelto en un entorno pcall inquebrantable. Detecta interrupciones y activa el modo de emergencia automáticamente.',
-    icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z'
+    name: 'Int-sp', tag: 'Escolar', image: '/modelos/int-sp.webp',
+    desc: 'Pensado para zonas escolares: se enciende solo en las horas pico que le indiques.',
+    specs: ['Horario de hora pico', 'App de Semaluca para Android']
+  }
+]
+
+// Controladores con la tapa abierta (los que tienen foto por dentro)
+const opened = ref({})
+
+const { canInstall, installed, install } = useInstallPrompt()
+const APP_SPEC = 'App de Semaluca para Android'
+
+const lights = [
+  {
+    name: 'NPB-54', image: '/modelos/npb-54.webp', fit: 'object-cover',
+    desc: 'Cabezal de 3 o 4 luces en policarbonato, a 12 V y con controlador incorporado.',
+    specs: ['LED de alta visibilidad', 'Controlador de 12 V', 'Resistente a la intemperie']
+  },
+  {
+    name: 'PMB-3312', image: '/modelos/pmb-3312.webp', fit: 'object-cover',
+    desc: 'Cabezal de 3 o 4 luces a 12 V, pensado para avenidas con mucho tránsito.',
+    specs: ['LED de alta visibilidad', 'Controlador de 12 V integrado', 'Fácil de configurar']
   }
 ]
 </script>
 
 <template>
-  <div class="h-full w-full flex flex-col relative overflow-y-auto overflow-x-hidden bg-[#0a0f18]">
-    
-    <!-- Navbar Premium -->
-    <nav class="w-full flex justify-between items-center px-8 py-5 absolute top-0 left-0 z-50 bg-[#0a0f18]/90 backdrop-blur-xl border-b border-white/5">
-      <div class="flex items-center gap-3">
-        <div class="w-10 h-10 bg-gradient-to-br from-accent-yellow to-yellow-800 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(59,130,246,0.4)]">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-        </div>
-        <span class="text-2xl font-black tracking-tighter text-white">Semaluca</span>
-      </div>
-      
-      <div class="hidden md:flex items-center gap-8">
-        <a href="#productos" class="text-sm font-medium text-slate-400 hover:text-white transition-colors scroll-smooth">Productos</a>
-        <a href="#" class="text-sm font-medium text-slate-400 hover:text-white transition-colors">Documentación</a>
-        <a href="#" class="text-sm font-medium text-slate-400 hover:text-white transition-colors">Precios</a>
-        
-        <div class="h-6 w-px bg-white/10 mx-2"></div>
-        
-        <button v-if="!authStore.isLoggedIn" @click="goToLogin" class="text-sm font-medium text-slate-300 hover:text-white transition-colors relative group">
-          Iniciar Sesión
-        </button>
-        <button v-else @click="goToDashboard" class="text-sm font-medium text-accent-yellow hover:text-yellow-400 transition-colors relative group">
-          Panel de {{ authStore.isAdmin ? 'Admin' : 'Usuario' }}
-        </button>
-        <button @click="startWizard" class="text-sm font-semibold bg-white text-dark-900 px-5 py-2.5 rounded-lg hover:bg-slate-200 transition-colors shadow-lg">
-          Empezar Gratis
-        </button>
-      </div>
-    </nav>
-
-    <!-- Hero Section -->
-    <section class="min-h-[90vh] flex flex-col items-center justify-center relative px-6 pt-32 pb-20">
-      <!-- Malla Abstracta y Luz Trasera -->
-      <div class="absolute inset-0 flex items-center justify-center opacity-40 pointer-events-none overflow-hidden">
-        <div class="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-accent-yellow/20 rounded-full blur-[120px] mix-blend-screen"></div>
-        <div class="absolute bottom-1/4 right-1/4 w-[600px] h-[600px] bg-accent-green/10 rounded-full blur-[150px] mix-blend-screen"></div>
-        <!-- Grid de fondo -->
-        <div class="absolute inset-0" style="background-image: linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 40px 40px;"></div>
-      </div>
-
-      <!-- Contenido Principal -->
-      <div class="z-10 text-center max-w-5xl mx-auto">
-        <div class="inline-flex items-center gap-3 px-5 py-2 rounded-full bg-yellow-500/10 border border-yellow-500/20 mb-8 backdrop-blur-md">
-          <span class="relative flex h-3 w-3">
-            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-yellow opacity-75"></span>
-            <span class="relative inline-flex rounded-full h-3 w-3 bg-accent-yellow"></span>
-          </span>
-          <span class="text-sm font-semibold text-yellow-400">Semaluca Engine v2.0 Disponible</span>
-        </div>
-
-        <h1 class="text-6xl md:text-8xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-slate-400 mb-8 tracking-tighter leading-[1.1]">
-          El sistema operativo de <br/>tus intersecciones.
-        </h1>
-        
-        <p class="text-xl md:text-2xl text-slate-400 mb-12 font-medium leading-relaxed max-w-3xl mx-auto">
-          Diseña intersecciones lógicas y complejas, visualiza simulaciones en vivo y genera código <span class="text-white">Lua 100% nativo</span> para OpenComputers. Un entorno profesional para Automatizar tus intersecciones.
-        </p>
-
-        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
-          <button @click="startWizard" class="w-full sm:w-auto text-lg font-bold bg-accent-yellow text-white px-8 py-4 rounded-xl hover:opacity-90 transition-all shadow-[0_0_25px_var(--tw-shadow-color)] shadow-accent-yellow/40 flex items-center justify-center gap-3 group">
-            Crear Configuración
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-            </svg>
+  <div class="min-h-screen w-full bg-asphalt-900">
+    <!-- Navegación -->
+    <header class="sticky top-0 z-40 border-b border-asphalt-700 bg-asphalt-900/95 backdrop-blur">
+      <nav class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <a href="#" class="rounded-md" aria-label="Semaluca, inicio"><BrandMark /></a>
+        <div class="flex items-center gap-1 sm:gap-2">
+          <a href="#modelos" class="btn-ghost hidden sm:inline-flex">Modelos</a>
+          <button v-if="canInstall" @click="install" class="btn-ghost hidden whitespace-nowrap md:inline-flex">Instalar app</button>
+          <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ&start_radio=1" target="_blank" rel="noopener noreferrer" class="btn-ghost hidden sm:inline-flex">Wiki</a>
+          <button v-if="!authStore.isLoggedIn || authStore.isGuest" @click="goToLogin" class="btn-ghost whitespace-nowrap">Iniciar sesión</button>
+          <button v-else @click="goToDashboard" class="btn-ghost whitespace-nowrap">
+            {{ authStore.isAdmin ? 'Panel de administración' : authStore.currentUser.username }}
           </button>
-
-          <button @click="store.goToDashboard()" class="w-full sm:w-auto text-lg font-bold bg-accent-purple text-white px-8 py-4 rounded-xl hover:bg-purple-600 transition-all shadow-[0_0_25px_rgba(168,85,247,0.4)] flex items-center justify-center gap-3 group">
-            Abrir Dashboard en Vivo
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
-          </button>
-          
-          <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ&start_radio=1" target="_blank" rel="noopener noreferrer" class="w-full sm:w-auto text-lg font-bold bg-transparent border-2 border-white/10 text-white px-8 py-4 rounded-xl hover:bg-white/5 hover:border-white/20 transition-all flex items-center justify-center gap-3">
-            Leer Wiki
-          </a>
+          <button @click="startWizard" class="btn-primary hidden whitespace-nowrap sm:inline-flex">Crear un cruce</button>
         </div>
+      </nav>
+    </header>
 
-        <!-- Saved Projects Section -->
-        <div v-if="store.savedConfigs && store.savedConfigs.length > 0" class="mt-16 w-full max-w-2xl mx-auto text-left">
-          <h3 class="text-xl font-bold text-white mb-4 flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-accent-yellow" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" /></svg>
-            Proyectos Guardados
-          </h3>
-          <div class="space-y-3">
-            <div v-for="config in store.savedConfigs" :key="config.id" class="bg-[#0b101a]/80 backdrop-blur-md border border-white/10 rounded-xl p-4 flex items-center justify-between hover:border-accent-yellow/30 transition-colors group">
-              <div>
-                <h4 class="font-bold text-white text-lg">{{ config.name }}</h4>
-                <p class="text-sm text-slate-400">Intersección: {{ config.data.intersectionType.toUpperCase() }} | {{ new Date(config.date).toLocaleDateString() }}</p>
-              </div>
-              <div class="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button @click="loadProject(config.id)" class="bg-accent-yellow/20 text-accent-yellow hover:bg-accent-yellow hover:text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors">
-                  Cargar
-                </button>
-                <button @click="deleteProject(config.id)" class="bg-red-500/20 text-red-400 hover:bg-red-500 hover:text-white px-4 py-2 rounded-lg text-sm font-semibold transition-colors">
-                  Borrar
-                </button>
-              </div>
-            </div>
+    <main>
+      <!-- Portada: el producto funcionando -->
+      <section class="mx-auto grid max-w-6xl items-center gap-10 px-4 pb-16 pt-12 sm:px-6 lg:grid-cols-[1fr_minmax(0,30rem)] lg:gap-14 lg:pb-24 lg:pt-20">
+        <div class="max-w-xl">
+          <h1 class="[text-wrap:balance] text-[2.6rem] font-black leading-[1.02] tracking-[-0.025em] text-paint sm:text-6xl lg:text-[4.25rem]">
+            Programa los semáforos de tu cruce.
+          </h1>
+          <p class="mt-6 max-w-[34rem] text-lg leading-relaxed text-paint-dim">
+            Elige el tipo de intersección, reparte las luces en fases y mira el ciclo completo antes de cargarlo.
+            Semaluca escribe el programa Lua para tu computadora de OpenComputers.
+          </p>
+          <div class="mt-8 flex flex-wrap gap-3">
+            <button @click="startWizard" class="btn-primary px-6 py-3.5 text-base">Crear un cruce</button>
+            <button @click="store.goToDashboard()" class="btn-outline px-6 py-3.5 text-base">Abrir el monitor en vivo</button>
           </div>
-        </div>
-
-      </div>
-    </section>
-
-    <!-- Features Grid -->
-    <section class="py-24 px-6 relative z-10 bg-[#0a0f18]">
-      <div class="max-w-7xl mx-auto">
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
-          <div v-for="feat in features" :key="feat.title" class="bg-gradient-to-b from-white/5 to-transparent border border-white/10 rounded-3xl p-10 hover:border-white/20 transition-all group">
-            <div class="w-12 h-12 rounded-xl bg-accent-yellow/10 flex items-center justify-center mb-6 text-accent-yellow group-hover:scale-110 group-hover:bg-accent-yellow group-hover:text-white transition-all duration-300">
-              <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="feat.icon" />
-              </svg>
-            </div>
-            <h3 class="text-2xl font-bold text-white mb-4 tracking-tight">{{ feat.title }}</h3>
-            <p class="text-slate-400 leading-relaxed font-medium">{{ feat.desc }}</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Productos / Modelos de Semáforos Section -->
-    <section id="productos" class="py-24 px-6 relative z-10 bg-[#0a0f18] border-t border-white/5">
-      <!-- Glow effect for section -->
-      <div class="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-4xl h-[400px] bg-accent-yellow/5 rounded-full blur-[120px] pointer-events-none"></div>
-
-      <div class="max-w-7xl mx-auto relative">
-        <div class="text-center mb-16">
-          <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 mb-4 backdrop-blur-sm">
-            <span class="w-2 h-2 rounded-full bg-accent-yellow animate-pulse"></span>
-            <span class="text-xs font-bold text-slate-300 uppercase tracking-wider">Hardware Soportado</span>
-          </div>
-          <h2 class="text-4xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white to-slate-400 mb-6 tracking-tighter">Nuestros Modelos</h2>
-          <p class="text-xl text-slate-400 font-medium max-w-2xl mx-auto">
-            Descubre nuestros modelos de semaforos principales. Ideales para diferentes tipos de intersecciones, segun sus necesidades
+          <p v-if="authStore.isGuest" class="mt-5 text-sm text-paint-faint">
+            Estás como invitado: tus proyectos se borran al recargar la página.
           </p>
         </div>
 
-        <!-- Plantilla de productos (Placeholders) -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 md:gap-12">
-          
-          <!-- Producto 1 Placeholder -->
-          <div class="group relative bg-gradient-to-b from-white/5 to-transparent border border-white/10 rounded-[2.5rem] overflow-hidden hover:border-accent-yellow/40 transition-all duration-500 flex flex-col shadow-2xl shadow-black/50">
-            <!-- Imagen Placeholder -->
-            <div class="aspect-video w-full bg-slate-900/80 relative flex items-center justify-center overflow-hidden">
-              <div class="absolute inset-0 bg-gradient-to-t from-[#0a0f18] to-transparent z-10 pointer-events-none"></div>
-              
-              <!-- ESPACIO PARA IMAGEN: Reemplaza este div interno con tu <img> -->
-              <img src="/captura1.png" alt="Semáforo Principal" class="w-full h-full object-contain relative z-20 group-hover:scale-110 transition-transform duration-700" />
+        <figure class="panel overflow-hidden">
+          <div class="flex items-baseline justify-between gap-4 border-b border-asphalt-700 px-4 py-3">
+            <div class="min-w-0">
+              <p class="truncate font-bold text-paint">{{ demo.phases[demoPhase].name }}</p>
+              <p class="text-sm text-paint-dim">{{ STEP_WORDS[demoStep?.kind] || '' }}</p>
             </div>
-            
-            <!-- Contenido del Producto -->
-            <div class="p-8 md:p-10 relative z-20 flex-1 flex flex-col">
-              <div class="flex justify-between items-start mb-4">
-                <h3 class="text-3xl font-black text-white tracking-tight group-hover:text-accent-yellow transition-colors">Semáforo NPB-54</h3>
-                <span class="px-3 py-1 bg-accent-yellow/10 text-accent-yellow text-xs font-black tracking-wider uppercase rounded-lg border border-accent-yellow/20">Destacado</span>
-              </div>
-              <p class="text-slate-400 mb-8 font-medium leading-relaxed">
-                Con configuraciones de 4 o 3 luces según necesidad, cuerpo de policarbonato, 12 v, con controlador incorporado.
-              </p>
-              
-              <!-- Funciones destacadas -->
-              <div class="mt-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Leds de alta visibilidad</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Controlador 12v, ideal para resistir fluctuaciones de voltaje</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Cuerpo Policarbonato resistente al impacto y a la intemperie</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Facil de configurar</span>
-                </div>
-              </div>
-            </div>
+            <p class="num shrink-0 text-3xl font-semibold text-paint" aria-live="off">
+              {{ timeRemaining }}<span class="ml-1 text-base text-paint-faint">s</span>
+            </p>
           </div>
-
-          <!-- Producto 2 Placeholder -->
-          <div class="group relative bg-gradient-to-b from-white/5 to-transparent border border-white/10 rounded-[2.5rem] overflow-hidden hover:border-accent-purple/40 transition-all duration-500 flex flex-col shadow-2xl shadow-black/50">
-            <!-- Imagen Placeholder -->
-            <div class="aspect-video w-full bg-slate-900/80 relative flex items-center justify-center overflow-hidden">
-              <div class="absolute inset-0 bg-gradient-to-t from-[#0a0f18] to-transparent z-10 pointer-events-none"></div>
-              
-              <!-- ESPACIO PARA IMAGEN -->
-              <img src="/2026-06-11_13.28.01.png" alt="Semáforo PMB-3312" class="w-full h-full object-cover relative z-20 group-hover:scale-110 transition-transform duration-700" />
-            </div>
-            
-            <div class="p-8 md:p-10 relative z-20 flex-1 flex flex-col">
-              <div class="flex justify-between items-start mb-4">
-                <h3 class="text-3xl font-black text-white tracking-tight group-hover:text-accent-purple transition-colors">Semáforo PMB-3312</h3>
-                <span class="px-3 py-1 bg-accent-purple/10 text-accent-purple text-xs font-black tracking-wider uppercase rounded-lg border border-accent-purple/20">Avanzado</span>
-              </div>
-              <p class="text-slate-400 mb-8 font-medium leading-relaxed">
-                Con configuraciones de 4 o 3 luces, cuerpo de policarbonato, 12 v, de fácil configuración. Diseñado con características similares para cruces eficientes.
-              </p>
-              
-              <div class="mt-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Leds de alta visibilidad</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Controlador 12v integrado</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Cuerpo Policarbonato resistente</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Fácil de configurar</span>
-                </div>
-              </div>
-            </div>
+          <div class="aspect-square w-full bg-asphalt-950">
+            <IntersectionMap type="4-way" :sides="demoSides" :lamp-for="demoLamp" :type-for="demoType" />
           </div>
-
-          <!-- Producto CTe 05 -->
-          <div class="group relative bg-gradient-to-b from-white/5 to-transparent border border-accent-yellow/30 rounded-[2.5rem] overflow-hidden hover:border-accent-yellow/60 transition-all duration-500 flex flex-col shadow-2xl shadow-yellow-900/20">
-            <div class="absolute top-4 right-4 z-30 px-3 py-1 bg-yellow-500/20 text-yellow-400 text-xs font-black tracking-wider uppercase rounded-lg border border-yellow-500/30">🇻🇪 Hecho en Vzla</div>
-            <div class="aspect-video w-full bg-slate-900/80 relative flex items-center justify-center overflow-hidden">
-              <div class="absolute inset-0 bg-gradient-to-t from-[#0a0f18] to-transparent z-10 pointer-events-none"></div>
-              <img src="/Modelo 1 (1).png" alt="CTe 05" class="w-full h-full object-contain relative z-20 group-hover:scale-110 transition-transform duration-700" />
-            </div>
-            
-            <div class="p-8 md:p-10 relative z-20 flex-1 flex flex-col">
-              <div class="flex justify-between items-start mb-4">
-                <h3 class="text-3xl font-black text-white tracking-tight group-hover:text-accent-yellow transition-colors">CTe 05</h3>
-              </div>
-              <p class="text-slate-400 mb-8 font-medium leading-relaxed">
-                Controlador avanzado de 2-8 fases con fase peatonal programable. Equipado con Bluetooth para programación remota en Android.
-              </p>
-              
-              <div class="mt-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">App Android</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Módulos Extraíbles</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-yellow/10 flex items-center justify-center text-accent-yellow mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Estabilizador de Voltaje</span>
-                </div>
-              </div>
-            </div>
+          <div class="border-t border-asphalt-700 px-4 pb-2 pt-3">
+            <TimingDiagram :steps="demoSteps" :phases="demo.phases" :elapsed="elapsed" :active-phase="demoPhase" compact />
           </div>
+          <figcaption class="sr-only">Simulación de un cruce de ejemplo con cuatro fases</figcaption>
+        </figure>
+      </section>
 
-          <!-- Producto DgA3 -->
-          <div class="group relative bg-gradient-to-b from-white/5 to-transparent border border-accent-purple/30 rounded-[2.5rem] overflow-hidden hover:border-accent-purple/60 transition-all duration-500 flex flex-col shadow-2xl shadow-purple-900/20">
-            <div class="absolute top-4 right-4 z-30 px-3 py-1 bg-yellow-500/20 text-yellow-400 text-xs font-black tracking-wider uppercase rounded-lg border border-yellow-500/30">🇻🇪 Hecho en Vzla</div>
-            <div class="aspect-video w-full bg-slate-900/80 relative flex items-center justify-center overflow-hidden">
-              <div class="absolute inset-0 bg-gradient-to-t from-[#0a0f18] to-transparent z-10 pointer-events-none"></div>
-              <img src="/Modelo 2.png" alt="DgA3" class="w-full h-full object-contain relative z-20 group-hover:scale-110 transition-transform duration-700" />
-            </div>
-            
-            <div class="p-8 md:p-10 relative z-20 flex-1 flex flex-col">
-              <div class="flex justify-between items-start mb-4">
-                <h3 class="text-3xl font-black text-white tracking-tight group-hover:text-accent-purple transition-colors">DgA3</h3>
+      <!-- Proyectos guardados -->
+      <section v-if="store.savedConfigs.length" class="border-t border-asphalt-700 bg-asphalt-950/40">
+        <div class="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+          <h2 class="text-2xl font-extrabold tracking-tight">Tus proyectos</h2>
+          <ul class="mt-5 divide-y divide-asphalt-700 rounded-lg border border-asphalt-700 bg-asphalt-800">
+            <li v-for="config in store.savedConfigs" :key="config.id" class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div class="min-w-0">
+                <p class="truncate font-bold text-paint">{{ config.name }}</p>
+                <p class="text-sm text-paint-dim">
+                  {{ TYPE_NAMES[config.data.intersectionType] || config.data.intersectionType }},
+                  {{ config.data.phases.length }} {{ config.data.phases.length === 1 ? 'fase' : 'fases' }},
+                  guardado el {{ new Date(config.date).toLocaleDateString('es-VE') }}
+                </p>
               </div>
-              <p class="text-slate-400 mb-8 font-medium leading-relaxed">
-                Controlador versátil de 2-6 fases con programación presencial mediante teclado y pantalla digital. Robustez garantizada.
-              </p>
-              
-              <div class="mt-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Programación Física</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-purple/10 flex items-center justify-center text-accent-purple mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Módulos Reemplazables</span>
-                </div>
+              <div class="flex gap-2">
+                <button @click="loadProject(config.id)" class="btn-outline">Abrir</button>
+                <button @click="deleteProject(config.id)" class="btn-ghost hover:text-lamp-red">Borrar</button>
               </div>
-            </div>
-          </div>
-
-          <!-- Producto Int-sp -->
-          <div class="group relative bg-gradient-to-b from-white/5 to-transparent border border-accent-green/30 rounded-[2.5rem] overflow-hidden hover:border-accent-green/60 transition-all duration-500 flex flex-col shadow-2xl shadow-green-900/20">
-            <div class="absolute top-4 right-4 z-30 px-3 py-1 bg-yellow-500/20 text-yellow-400 text-xs font-black tracking-wider uppercase rounded-lg border border-yellow-500/30">🇻🇪 Hecho en Vzla</div>
-            <div class="aspect-video w-full bg-slate-900/80 relative flex items-center justify-center overflow-hidden">
-              <div class="absolute inset-0 bg-gradient-to-t from-[#0a0f18] to-transparent z-10 pointer-events-none"></div>
-              <img src="/Modelo 3.png" alt="Int-sp" class="w-full h-full object-contain relative z-20 group-hover:scale-110 transition-transform duration-700" />
-            </div>
-            
-            <div class="p-8 md:p-10 relative z-20 flex-1 flex flex-col">
-              <div class="flex justify-between items-start mb-4">
-                <h3 class="text-3xl font-black text-white tracking-tight group-hover:text-accent-green transition-colors">Int-sp (Escolar)</h3>
-                <span class="px-3 py-1 bg-accent-green/10 text-accent-green text-xs font-black tracking-wider uppercase rounded-lg border border-accent-green/20">Escolar</span>
-              </div>
-              <p class="text-slate-400 mb-8 font-medium leading-relaxed">
-                Controlador enfocado en zonas escolares, con encendido programable por hora pico. Programación vía Bluetooth.
-              </p>
-              
-              <div class="mt-auto grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-green/10 flex items-center justify-center text-accent-green mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">Hora Pico Automática</span>
-                </div>
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 shrink-0 rounded-xl bg-accent-green/10 flex items-center justify-center text-accent-green mt-0.5">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
-                  </div>
-                  <span class="text-sm font-semibold text-slate-300 pt-1">App Bluetooth</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
+            </li>
+          </ul>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Footer -->
-    <footer class="border-t border-white/5 py-12 bg-[#0a0f18] text-center">
-      <p class="text-sm font-medium text-slate-600">© 2026 Semaluca Interface. Desarrollado y optimizado para OpenComputers.</p>
+      <!-- Cómo funciona: es literalmente el asistente -->
+      <section class="border-t border-asphalt-700">
+        <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-20">
+          <h2 class="max-w-md text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">Cuatro pasos, del cruce al código</h2>
+          <ol class="mt-10 grid gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
+            <li v-for="(step, i) in steps" :key="step.title" class="relative pt-6">
+              <!-- Línea de carril: continua lo recorrido, discontinua lo que falta -->
+              <span class="absolute left-0 right-0 top-0 h-[3px]" :class="i === 0 ? 'bg-pole' : 'lane-dash'" aria-hidden="true"></span>
+              <span class="num text-sm text-pole">{{ i + 1 }}</span>
+              <h3 class="mt-1 text-xl font-bold text-paint">{{ step.title }}</h3>
+              <p class="mt-2 leading-relaxed text-paint-dim">{{ step.text }}</p>
+            </li>
+          </ol>
+          <button @click="startWizard" class="btn-primary mt-12 px-6 py-3.5 text-base">Empezar por el tipo de cruce</button>
+        </div>
+      </section>
+
+      <!-- Modelos -->
+      <section id="modelos" class="scroll-mt-16 border-t border-asphalt-700 bg-asphalt-950/40">
+        <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-20">
+          <div class="max-w-2xl">
+            <h2 class="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">Controladores</h2>
+            <p class="mt-3 text-lg text-paint-dim">Los tres se diseñaron y se fabrican en Venezuela. Elige el tuyo en el primer paso del asistente.</p>
+          </div>
+
+          <div class="mt-10 grid gap-6 md:grid-cols-3">
+            <article v-for="c in controllers" :key="c.name" class="flex flex-col overflow-hidden rounded-lg border border-asphalt-700 bg-asphalt-800">
+              <div class="relative">
+                <img
+                  :src="opened[c.name] ? c.inside : c.image"
+                  :alt="opened[c.name] ? `Controlador ${c.name} con la tapa abierta, se ven sus módulos` : `Controlador ${c.name} instalado en un poste`"
+                  class="aspect-[16/10] w-full object-cover"
+                  loading="lazy"
+                />
+                <button
+                  v-if="c.inside"
+                  @click="opened[c.name] = !opened[c.name]"
+                  :aria-pressed="!!opened[c.name]"
+                  class="absolute bottom-3 right-3 rounded-md bg-asphalt-950/85 px-3 py-1.5 text-sm font-bold text-paint backdrop-blur transition-colors hover:bg-asphalt-950"
+                >{{ opened[c.name] ? 'Cerrar la tapa' : 'Ver por dentro' }}</button>
+              </div>
+              <div class="flex flex-1 flex-col p-5">
+                <div class="flex items-baseline justify-between gap-3">
+                  <h3 class="text-2xl font-extrabold tracking-tight">{{ c.name }}</h3>
+                  <span class="text-sm font-semibold text-pole">{{ c.tag }}</span>
+                </div>
+                <p class="mt-2 leading-relaxed text-paint-dim">{{ c.desc }}</p>
+                <ul class="mt-4 space-y-1.5 border-t border-asphalt-700 pt-4 text-sm text-paint">
+                  <li v-for="s in c.specs" :key="s" class="flex gap-2">
+                    <span class="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-pole"></span>
+                    <a v-if="s === APP_SPEC" href="#app" class="underline decoration-pole/50 underline-offset-2 hover:decoration-pole">{{ s }}</a>
+                    <template v-else>{{ s }}</template>
+                  </li>
+                </ul>
+              </div>
+            </article>
+          </div>
+
+          <h2 class="mt-20 text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">Semáforos</h2>
+          <div class="mt-8 grid gap-6 md:grid-cols-2">
+            <article v-for="l in lights" :key="l.name" class="overflow-hidden rounded-lg border border-asphalt-700 bg-asphalt-800">
+              <img :src="l.image" :alt="`Semáforo ${l.name} en una avenida`" class="aspect-video w-full" :class="l.fit" loading="lazy" />
+              <div class="grid gap-4 p-5 sm:grid-cols-[1fr_auto]">
+                <div>
+                  <h3 class="text-2xl font-extrabold tracking-tight">{{ l.name }}</h3>
+                  <p class="mt-2 leading-relaxed text-paint-dim">{{ l.desc }}</p>
+                </div>
+                <ul class="space-y-1.5 text-sm text-paint sm:border-l sm:border-asphalt-700 sm:pl-5">
+                  <li v-for="s in l.specs" :key="s" class="flex gap-2"><span class="mt-[0.45rem] h-1.5 w-1.5 shrink-0 rounded-full bg-pole"></span>{{ s }}</li>
+                </ul>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <!-- App instalable -->
+      <section id="app" class="scroll-mt-16 border-t border-asphalt-700">
+        <div class="mx-auto grid max-w-6xl items-center gap-10 px-4 py-16 sm:px-6 md:grid-cols-[1fr_auto] lg:py-20">
+          <div class="max-w-xl">
+            <h2 class="text-3xl font-extrabold leading-tight tracking-tight sm:text-4xl">Semaluca en tu Android</h2>
+            <p class="mt-3 text-lg leading-relaxed text-paint-dim">
+              Instálala desde Chrome y ábrela desde la pantalla de inicio, como cualquier app. Funciona sin conexión y tus proyectos se quedan guardados en el teléfono.
+            </p>
+
+            <p v-if="installed" class="mt-6 inline-flex items-center gap-2 rounded-md border border-lamp-green/40 bg-lamp-green/10 px-4 py-2.5 font-semibold" role="status">
+              <span class="h-2.5 w-2.5 rounded-full bg-lamp-green" aria-hidden="true"></span>
+              Ya tienes la app instalada
+            </p>
+            <button v-else-if="canInstall" @click="install" class="btn-primary mt-6 px-6 py-3.5 text-base">Instalar la app</button>
+            <ol v-else class="mt-6 space-y-2 text-paint">
+              <li class="flex gap-3"><span class="num text-pole">1</span>Abre esta página en Chrome, en tu Android.</li>
+              <li class="flex gap-3"><span class="num text-pole">2</span>Toca el menú <span class="font-bold" aria-label="de tres puntos">⋮</span> arriba a la derecha.</li>
+              <li class="flex gap-3"><span class="num text-pole">3</span>Elige «Instalar app» o «Añadir a la pantalla de inicio».</li>
+            </ol>
+          </div>
+
+          <!-- Así se ve en la pantalla de inicio -->
+          <div class="mx-auto flex h-80 w-44 flex-col items-center gap-2 rounded-[2rem] border-[6px] border-asphalt-700 bg-asphalt-950 px-6 pt-14" aria-hidden="true">
+            <img src="/icons/icon-192.png" alt="" class="h-20 w-20 rounded-[1.4rem]" />
+            <span class="text-sm font-semibold text-paint">Semaluca</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-asphalt-700">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-8 text-sm text-paint-faint sm:px-6">
+        <BrandMark :with-name="false" />
+        <p>© 2026 Semaluca. Hecho en Venezuela para OpenComputers.</p>
+      </div>
     </footer>
   </div>
 </template>
+
+<style scoped>
+.lane-dash {
+  background: repeating-linear-gradient(90deg, #5d6368 0 14px, transparent 14px 24px);
+}
+</style>

@@ -22,23 +22,24 @@ if (authStore.isAdmin) {
 </script>
 
 <template>
-  <div class="min-h-screen w-full bg-dark-900 flex flex-col font-sans relative overflow-clip selection:bg-accent-yellow/30 text-white">
-    <!-- Ambient Background Glows -->
-    <div class="absolute -top-40 -left-40 w-[600px] h-[600px] bg-accent-yellow/10 rounded-full blur-[120px] pointer-events-none mix-blend-screen"></div>
-    <div class="absolute -bottom-40 -right-40 w-[800px] h-[800px] bg-white/5 rounded-full blur-[150px] pointer-events-none mix-blend-screen"></div>
-
+  <div class="flex min-h-screen w-full flex-col bg-asphalt-900 text-paint">
     <transition name="fade" mode="out-in">
       <AdminDashboard v-if="authStore.isAdmin && store.currentStep === -1" />
-      
+
       <LoginScreen v-else-if="store.currentStep === -2" />
-      
+
       <WelcomeScreen v-else-if="store.currentStep === 0" />
-      
-      <div v-else class="flex-1 flex flex-col p-4 md:p-5 max-w-7xl mx-auto w-full relative z-10 min-h-screen">
+
+      <!-- Monitor en vivo -->
+      <div v-else-if="store.currentStep === 5" class="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 py-6 sm:px-6">
+        <LiveDashboard />
+      </div>
+
+      <div v-else class="flex min-h-screen w-full flex-col">
         <WizardHeader />
-        
-        <main class="flex-1 relative flex flex-col min-h-0">
-          <transition name="slide-up" mode="out-in">
+
+        <main class="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 pb-4 pt-6 sm:px-6">
+          <transition name="step" mode="out-in">
             <IntersectionSetup v-if="store.currentStep === 1" />
             <GlobalConfig v-else-if="store.currentStep === 2" />
             <PhaseManager v-else-if="store.currentStep === 3" />
@@ -55,23 +56,33 @@ if (authStore.isAdmin) {
 <style>
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.3s ease;
+  transition: opacity 0.2s ease;
 }
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
 }
 
+.step-enter-active,
+.step-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.step-enter-from {
+  opacity: 0;
+  transform: translateX(12px);
+}
+.step-leave-to {
+  opacity: 0;
+  transform: translateX(-12px);
+}
+
 .slide-up-enter-active,
 .slide-up-leave-active {
-  transition: all 0.3s ease-out;
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
-.slide-up-enter-from {
-  opacity: 0;
-  transform: translateY(20px);
-}
+.slide-up-enter-from,
 .slide-up-leave-to {
   opacity: 0;
-  transform: translateY(-20px);
+  transform: translateY(-6px);
 }
 </style>

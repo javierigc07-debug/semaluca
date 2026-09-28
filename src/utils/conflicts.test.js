@@ -51,6 +51,12 @@ describe('getLightApproaches', () => {
       .toBe('S')
   })
 
+  it('las luces añadidas en las fases no mueven a las del paso 1', () => {
+    const phases = [{ signals: [{ type: 'Crosswalk', lights: '5, 6, 7, 8' }] }]
+    expect(getLightApproaches({ intersectionType: '4-way', lightsCount: 4, phases }))
+      .toEqual({ 1: 'N', 2: 'S', 3: 'E', 4: 'W', 5: 'N', 6: 'S', 7: 'E', 8: 'W' })
+  })
+
   it('ignora brazos que no existen en el tipo de cruce', () => {
     expect(getLightApproaches({ intersectionType: '3-way', lightsCount: 3, phases: [], lightApproaches: { 1: 'S' } })[1])
       .toBe('W')

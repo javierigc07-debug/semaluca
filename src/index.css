@@ -2,39 +2,104 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer components {
-  .glass-panel {
-    @apply bg-transparent;
+@layer base {
+  html {
+    color-scheme: dark;
   }
 
+  body {
+    @apply bg-asphalt-900 text-paint font-sans antialiased;
+    font-feature-settings: "kern", "liga";
+  }
+
+  ::selection {
+    @apply bg-pole text-asphalt-950;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-pole;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-bold leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* El amarillo de los postes: solo para la acción principal de cada vista */
   .btn-primary {
-    @apply px-4 py-2 bg-accent-yellow hover:opacity-90 text-white rounded-xl transition-all font-semibold shadow-lg shadow-accent-yellow/30 hover:shadow-xl hover:shadow-accent-yellow/50;
+    @apply btn bg-pole text-asphalt-950 hover:bg-[#ffd21f];
   }
 
   .btn-outline {
-    @apply px-4 py-2 bg-transparent border border-white/10 hover:border-white/30 text-white rounded-xl transition-all font-medium hover:bg-white/5;
+    @apply btn border border-asphalt-600 text-paint hover:border-paint-faint hover:bg-asphalt-800;
+  }
+
+  .btn-ghost {
+    @apply btn text-paint-dim hover:bg-asphalt-800 hover:text-paint;
+  }
+
+  .panel {
+    @apply rounded-lg border border-asphalt-700 bg-asphalt-800;
+  }
+
+  .field {
+    @apply w-full rounded-md border border-asphalt-600 bg-asphalt-950 px-3 py-2 text-paint placeholder-paint-faint transition-colors focus:border-pole focus:outline-none;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-sm font-semibold text-paint-dim;
+  }
+
+  .num {
+    @apply font-mono tabular-nums;
+    font-variant-ligatures: none;
+  }
+
+  /* Opción seleccionable (radio visual) */
+  .choice {
+    @apply rounded-lg border border-asphalt-600 bg-asphalt-900 text-left transition-colors hover:border-paint-faint;
+  }
+  .choice[aria-pressed="true"],
+  .choice[aria-checked="true"] {
+    @apply border-pole bg-asphalt-800;
+    box-shadow: inset 0 0 0 1px theme('colors.pole.DEFAULT');
   }
 }
 
-body {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-}
-
-/* Custom scrollbar for webkit */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
-
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: rgba(204, 204, 204, 0.877);
-  border-radius: 4px;
+  background: #464b50;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: #5d6368;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(238, 238, 238, 0.2);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

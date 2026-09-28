@@ -4,153 +4,134 @@ import { useTrafficStore } from '../stores/trafficStore'
 import { resolveMainAxis } from '../utils/conflicts'
 
 const store = useTrafficStore()
+const g = computed(() => store.globalSettings)
 
 const mainAxis = computed(() => resolveMainAxis(store.intersectionType, store.globalSettings.nightMainAxis))
 const axisOptions = computed(() => store.intersectionType === '3-way'
   ? [{ id: 'EW', label: 'Este – Oeste', desc: 'La avenida que atraviesa' }, { id: 'NS', label: 'Norte', desc: 'La calle del centro' }]
   : [{ id: 'NS', label: 'Norte – Sur', desc: 'Luces de los brazos N y S' }, { id: 'EW', label: 'Este – Oeste', desc: 'Luces de los brazos E y O' }])
+
+const nightActions = [
+  { id: 'blink', label: 'Intermitente', desc: 'La avenida principal en ámbar intermitente y el resto en rojo intermitente.' },
+  { id: 'reduced', label: 'Ciclos rápidos', desc: 'El ciclo sigue igual, con verdes más cortos.' }
+]
 </script>
 
 <template>
-  <div class="glass-panel p-5 flex flex-col gap-4">
+  <div class="flex flex-col gap-8">
     <div>
-      <h2 class="text-xl font-bold text-white mb-1">Configuración Global</h2>
-      <p class="text-sm text-slate-400">Ajustes generales del controlador que afectan a todas las fases.</p>
+      <h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">Tiempos globales</h1>
+      <p class="mt-2 max-w-2xl text-paint-dim">Se aplican igual a todas las fases, para que cada cambio de luz sea predecible para quien conduce.</p>
     </div>
 
-    <div class="space-y-4 mt-2">
-      
-      <!-- Tiempos Globales -->
-      <div class="bg-dark-900/60 border border-white/5 rounded-2xl p-5">
-        <h3 class="text-base font-bold text-white mb-1">Tiempos Globales de Intersección</h3>
-        <p class="text-xs text-slate-400 mb-3">Estos tiempos se aplican a todas las fases por consistencia y seguridad.</p>
-        
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <!-- Tiempo de Amarillo -->
-          <div class="bg-dark-800 rounded-xl p-4 border border-accent-yellow/20 flex items-center justify-between">
-            <span class="text-accent-yellow font-bold flex items-center gap-2">
-              <span class="w-3 h-3 rounded-full bg-accent-yellow shadow-[0_0_10px_rgba(245,158,11,0.6)]"></span> Amarillo
-            </span>
-            <div class="flex items-center gap-2">
-              <input type="number" v-model.number="store.globalSettings.globalYellowTime" class="w-16 bg-dark-900 border border-white/5 rounded-lg px-2 py-1 text-white text-lg font-bold focus:outline-none text-center" min="1"/>
-              <span class="text-slate-400 text-sm">seg</span>
-            </div>
-          </div>
-          
-          <!-- Tiempo de Rojo / Despeje -->
-          <div class="bg-dark-800 rounded-xl p-4 border border-accent-red/20 flex items-center justify-between">
-            <span class="text-accent-red font-bold flex items-center gap-2">
-              <span class="w-3 h-3 rounded-full bg-accent-red shadow-[0_0_10px_rgba(239,68,68,0.6)]"></span> Rojo (Despeje)
-            </span>
-            <div class="flex items-center gap-2">
-              <input type="number" v-model.number="store.globalSettings.globalRedTime" class="w-16 bg-dark-900 border border-white/5 rounded-lg px-2 py-1 text-white text-lg font-bold focus:outline-none text-center" min="0"/>
-              <span class="text-slate-400 text-sm">seg</span>
-            </div>
-          </div>
+    <section class="grid gap-4 sm:grid-cols-2">
+      <label class="panel flex items-center gap-4 p-5">
+        <span class="h-10 w-10 shrink-0 rounded-full bg-lamp-amber shadow-[0_0_18px_rgba(255,168,38,0.45)]" aria-hidden="true"></span>
+        <span class="flex-1">
+          <span class="block text-lg font-bold">Ámbar</span>
+          <span class="block text-sm text-paint-dim">Aviso antes del rojo</span>
+        </span>
+        <span class="flex items-baseline gap-1.5">
+          <input type="number" v-model.number="store.globalSettings.globalYellowTime" min="1" class="field num w-20 text-center text-xl font-semibold" />
+          <span class="text-sm text-paint-faint">s</span>
+        </span>
+      </label>
+      <label class="panel flex items-center gap-4 p-5">
+        <span class="h-10 w-10 shrink-0 rounded-full bg-lamp-red shadow-[0_0_18px_rgba(242,72,47,0.45)]" aria-hidden="true"></span>
+        <span class="flex-1">
+          <span class="block text-lg font-bold">Rojo de despeje</span>
+          <span class="block text-sm text-paint-dim">Todo en rojo mientras se vacía el cruce</span>
+        </span>
+        <span class="flex items-baseline gap-1.5">
+          <input type="number" v-model.number="store.globalSettings.globalRedTime" min="0" class="field num w-20 text-center text-xl font-semibold" />
+          <span class="text-sm text-paint-faint">s</span>
+        </span>
+      </label>
+    </section>
+
+    <section class="panel">
+      <div class="flex items-center justify-between gap-4 p-5">
+        <div>
+          <h2 class="text-lg font-bold">Modo nocturno</h2>
+          <p class="mt-1 text-sm text-paint-dim">Cambia el comportamiento del cruce según la hora del juego.</p>
         </div>
+        <button
+          role="switch"
+          :aria-checked="g.nightModeEnabled"
+          aria-label="Modo nocturno"
+          @click="store.globalSettings.nightModeEnabled = !g.nightModeEnabled"
+          class="relative h-7 w-12 shrink-0 rounded-full border-2 transition-colors"
+          :class="g.nightModeEnabled ? 'border-pole bg-pole' : 'border-asphalt-600 bg-asphalt-950'"
+        >
+          <span
+            class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full transition-transform"
+            :class="g.nightModeEnabled ? 'translate-x-5 bg-asphalt-950' : 'bg-paint-faint'"
+          ></span>
+        </button>
       </div>
 
-      <!-- Modo Nocturno -->
-      <div class="bg-dark-900/60 border border-white/5 rounded-2xl p-5 flex flex-col gap-3 transition-all"
-           :class="{'ring-1 ring-accent-yellow/50': store.globalSettings.nightModeEnabled}">
-        <div class="flex items-center justify-between">
-          <div>
-            <h3 class="text-base font-bold text-white">Modo Nocturno (Basado en hora del juego)</h3>
-            <p class="text-xs text-slate-400 mt-1">Activa un comportamiento distinto en el cruce durante la noche.</p>
+      <transition name="slide-up">
+        <div v-if="g.nightModeEnabled" class="flex flex-col gap-6 border-t border-asphalt-700 p-5">
+          <div class="grid max-w-md grid-cols-2 gap-4">
+            <label>
+              <span class="field-label">Empieza a las</span>
+              <span class="flex items-baseline gap-1.5">
+                <input type="number" v-model.number="store.globalSettings.nightModeStart" min="0" max="23" class="field num" />
+                <span class="text-sm text-paint-faint">h</span>
+              </span>
+            </label>
+            <label>
+              <span class="field-label">Termina a las</span>
+              <span class="flex items-baseline gap-1.5">
+                <input type="number" v-model.number="store.globalSettings.nightModeEnd" min="0" max="23" class="field num" />
+                <span class="text-sm text-paint-faint">h</span>
+              </span>
+            </label>
           </div>
-          <button 
-            @click="store.globalSettings.nightModeEnabled = !store.globalSettings.nightModeEnabled"
-            class="w-12 h-6 rounded-full relative transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-accent-yellow focus:ring-offset-2 focus:ring-offset-dark-900"
-            :class="store.globalSettings.nightModeEnabled ? 'bg-accent-yellow' : 'bg-dark-800'"
-          >
-            <div class="w-4 h-4 rounded-full absolute top-1 transition-transform duration-300"
-                 :class="store.globalSettings.nightModeEnabled ? 'bg-white translate-x-7' : 'bg-slate-400 translate-x-1'">
+
+          <fieldset>
+            <legend class="field-label">Qué hace el cruce de noche</legend>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <button
+                v-for="a in nightActions"
+                :key="a.id"
+                @click="store.globalSettings.nightModeAction = a.id"
+                :aria-pressed="g.nightModeAction === a.id"
+                class="choice px-4 py-3"
+              >
+                <span class="block font-bold text-paint">{{ a.label }}</span>
+                <span class="mt-0.5 block text-sm leading-snug text-paint-dim">{{ a.desc }}</span>
+              </button>
             </div>
-          </button>
+          </fieldset>
+
+          <fieldset v-if="g.nightModeAction === 'blink'">
+            <legend class="field-label">Avenida principal</legend>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <button
+                v-for="opt in axisOptions"
+                :key="opt.id"
+                @click="store.globalSettings.nightMainAxis = opt.id"
+                :aria-pressed="mainAxis === opt.id"
+                class="choice px-4 py-3"
+              >
+                <span class="block font-bold text-paint">{{ opt.label }}</span>
+                <span class="mt-0.5 block text-sm text-paint-dim">{{ opt.desc }}</span>
+              </button>
+            </div>
+            <p class="mt-2 text-sm text-paint-faint">Puedes cambiar en qué brazo está cada luz en el paso de Fases.</p>
+          </fieldset>
+
+          <label v-if="g.nightModeAction === 'reduced'" class="max-w-md">
+            <span class="field-label">Verde nocturno</span>
+            <span class="flex items-baseline gap-1.5">
+              <input type="number" v-model.number="store.globalSettings.nightModeGreenTime" min="1" class="field num" />
+              <span class="text-sm text-paint-faint">s</span>
+            </span>
+            <span class="mt-2 block text-sm text-paint-faint">Las fases con un verde más corto no se alargan. Ámbar y rojo no cambian.</span>
+          </label>
         </div>
-
-        <transition name="slide-up">
-          <div v-if="store.globalSettings.nightModeEnabled" class="pt-4 border-t border-white/10 space-y-4">
-            
-            <div class="grid grid-cols-2 gap-4">
-              <div>
-                <label class="block text-sm font-medium text-slate-300 mb-1">Hora Inicio (0-23)</label>
-                <input 
-                  type="number" 
-                  v-model.number="store.globalSettings.nightModeStart" 
-                  min="0" max="23"
-                  class="w-full bg-dark-800 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-accent-yellow focus:ring-1 focus:ring-accent-yellow transition-all"
-                />
-              </div>
-              <div>
-                <label class="block text-sm font-medium text-slate-300 mb-1">Hora Fin (0-23)</label>
-                <input 
-                  type="number" 
-                  v-model.number="store.globalSettings.nightModeEnd" 
-                  min="0" max="23"
-                  class="w-full bg-dark-800 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-accent-yellow focus:ring-1 focus:ring-accent-yellow transition-all"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label class="block text-sm font-medium text-slate-300 mb-2">Comportamiento del Cruce</label>
-              <div class="grid grid-cols-2 gap-3">
-                <button 
-                  @click="store.globalSettings.nightModeAction = 'blink'"
-                  class="px-4 py-3 rounded-xl border text-left transition-all"
-                  :class="store.globalSettings.nightModeAction === 'blink' ? 'border-accent-yellow bg-accent-yellow/10 text-accent-yellow' : 'border-white/10 text-slate-400 hover:bg-white/5'"
-                >
-                  <div class="font-bold">Intermitente</div>
-                  <div class="text-xs mt-1 opacity-80">Principal Amarillo, Secundarias Rojo</div>
-                </button>
-                <button 
-                  @click="store.globalSettings.nightModeAction = 'reduced'"
-                  class="px-4 py-3 rounded-xl border text-left transition-all"
-                  :class="store.globalSettings.nightModeAction === 'reduced' ? 'border-accent-yellow bg-accent-yellow/10 text-accent-yellow' : 'border-white/10 text-slate-400 hover:bg-white/5'"
-                >
-                  <div class="font-bold">Ciclos Rápidos</div>
-                  <div class="text-xs mt-1 opacity-80">Los tiempos de verde se reducen</div>
-                </button>
-              </div>
-            </div>
-
-            <transition name="fade">
-              <div v-if="store.globalSettings.nightModeAction === 'blink'" class="pt-2">
-                <label class="block text-sm font-medium text-slate-300 mb-2">Avenida Principal (ámbar intermitente)</label>
-                <div class="grid grid-cols-2 gap-3">
-                  <button
-                    v-for="opt in axisOptions"
-                    :key="opt.id"
-                    @click="store.globalSettings.nightMainAxis = opt.id"
-                    class="px-4 py-3 rounded-xl border text-left transition-all"
-                    :class="mainAxis === opt.id ? 'border-accent-yellow bg-accent-yellow/10 text-accent-yellow' : 'border-white/10 text-slate-400 hover:bg-white/5'"
-                  >
-                    <div class="font-bold">{{ opt.label }}</div>
-                    <div class="text-xs mt-1 opacity-80">{{ opt.desc }}</div>
-                  </button>
-                </div>
-                <p class="text-xs text-slate-500 mt-2">El resto de luces queda en rojo intermitente. Puedes ajustar en qué brazo está cada luz en el paso de Fases.</p>
-              </div>
-            </transition>
-
-            <transition name="fade">
-              <div v-if="store.globalSettings.nightModeAction === 'reduced'" class="pt-2">
-                <label class="block text-sm font-medium text-slate-300 mb-1">Tiempo de Verde Nocturno (seg)</label>
-                <input 
-                  type="number" 
-                  v-model.number="store.globalSettings.nightModeGreenTime" 
-                  min="1"
-                  class="w-full bg-dark-800 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-accent-yellow focus:ring-1 focus:ring-accent-yellow transition-all"
-                />
-                <p class="text-xs text-slate-500 mt-2">Las fases con un verde más corto no se alargan. Los tiempos de amarillo y rojo se mantienen igual por seguridad.</p>
-              </div>
-            </transition>
-
-          </div>
-        </transition>
-
-      </div>
-    </div>
+      </transition>
+    </section>
   </div>
 </template>

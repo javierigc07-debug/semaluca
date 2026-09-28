@@ -100,6 +100,12 @@ export const useTrafficStore = defineStore('traffic', {
         this.phases = []
       }
     },
+    // Reemplaza luces, ubicaciones y fases de una vez (configuración recomendada)
+    applyConfig({ lightsCount, lightApproaches, phases }) {
+      this.lightsCount = lightsCount
+      this.lightApproaches = { ...lightApproaches }
+      this.phases = JSON.parse(JSON.stringify(phases))
+    },
     setLightApproach(lightId, leg) {
       this.lightApproaches = { ...this.lightApproaches, [lightId]: leg }
     },
@@ -282,6 +288,8 @@ export const useTrafficStore = defineStore('traffic', {
       const groups = realCount > presetLightCount
         ? splitIntoGroups(realCount, presetLightCount)
         : null
+      // Si la plantilla usa más luces de las declaradas, el cruce pasa a tenerlas
+      if (realCount < presetLightCount) this.lightsCount = presetLightCount
       const mapLight = id => (groups ? groups[id - 1] || [] : [id])
 
       presetPhases.forEach(p => {
