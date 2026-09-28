@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useTrafficStore } from '../stores/trafficStore'
 import { useAuthStore } from '../stores/authStore'
 import { generateLua } from '../utils/LuaGenerator'
+import { APPROACHES } from '../utils/conflicts'
 
 const store = useTrafficStore()
 const authStore = useAuthStore()
@@ -29,6 +30,7 @@ const savePreset = () => {
     id: `preset-${Date.now()}`,
     name: projectName.value,
     intersectionType: store.intersectionType,
+    lightApproaches: { ...store.lightApproachMap },
     phases: JSON.parse(JSON.stringify(store.phases))
   }
   store.presets.push(newPreset)
@@ -191,36 +193,13 @@ const getSignalType = (id) => {
   return 'Full'
 }
 
+// [0: Norte, 1: Sur, 2: Este, 3: Oeste], según el mismo mapa que usa la validación
 const physicalSides = computed(() => {
-  const sides = [[], [], [], []] // [0: Norte, 1: Sur, 2: Este, 3: Oeste]
-  const seenIds = new Set()
-
-  store.phases.forEach(phase => {
-    if (!phase) return
-    phase.signals.forEach(s => {
-      if (s.lights) {
-        s.lights.split(',').forEach(l => {
-          const id = parseInt(l.trim())
-          if (!isNaN(id) && !seenIds.has(id)) {
-            seenIds.add(id)
-          }
-        })
-      }
-    })
-  })
-
-  const sortedIds = Array.from(seenIds).sort((a,b)=>a-b)
-  const lightsPerSide = Math.max(1, Math.ceil(sortedIds.length / 4))
-  
-  sortedIds.forEach((id, index) => {
-    const sideIndex = Math.floor(index / lightsPerSide)
-    if (sideIndex === 0) sides[0].push(id) // Top (Norte)
-    else if (sideIndex === 1) sides[1].push(id) // Bottom (Sur)
-    else if (sideIndex === 2) sides[2].push(id) // Right (Este)
-    else if (sideIndex >= 3) sides[3].push(id) // Left (Oeste)
-  })
-
-  return sides
+  const sides = { N: [], S: [], E: [], W: [] }
+  for (const [id, leg] of Object.entries(store.lightApproachMap)) {
+    sides[leg].push(Number(id))
+  }
+  return [sides.N, sides.S, sides.E, sides.W]
 })
 </script>
 
@@ -252,8 +231,8 @@ const physicalSides = computed(() => {
             <!-- Marcas viales -->
             <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-dashed bg-white/20"></div>
             <!-- Text Label -->
-            <span class="absolute top-3 left-1/2 -translate-x-1/2 text-[10px] text-slate-400 font-bold whitespace-nowrap">
-              {{ store.phases[store.intersectionType === '3-way' ? 2 : 0]?.name || (store.intersectionType === '3-way' ? 'Centro' : 'Norte') }}
+            <span class="absolute top-3 left-1/2 -translate-x-1/2 px-1 bg-[#1e293b] text-[10px] text-slate-400 font-bold whitespace-nowrap">
+              {{ APPROACHES.N }}
             </span>
             <!-- Semáforos -->
             <div class="absolute bottom-2 left-2 flex gap-1.5 bg-dark-900 p-1.5 rounded-xl border border-white/10 shadow-lg" v-if="physicalSides[0]?.length">
@@ -272,8 +251,8 @@ const physicalSides = computed(() => {
             <!-- Marcas viales -->
             <div class="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-0.5 bg-dashed bg-white/20"></div>
             <!-- Text Label -->
-            <span class="absolute bottom-3 left-1/2 -translate-x-1/2 text-[10px] text-slate-400 font-bold whitespace-nowrap">
-              {{ store.phases[1]?.name || 'Sur' }}
+            <span class="absolute bottom-3 left-1/2 -translate-x-1/2 px-1 bg-[#1e293b] text-[10px] text-slate-400 font-bold whitespace-nowrap">
+              {{ APPROACHES.S }}
             </span>
             <!-- Semáforos -->
             <div class="absolute top-2 right-2 flex gap-1.5 bg-dark-900 p-1.5 rounded-xl border border-white/10 shadow-lg" v-if="physicalSides[1]?.length">
@@ -292,8 +271,8 @@ const physicalSides = computed(() => {
             <!-- Marcas viales -->
             <div class="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-0.5 bg-dashed bg-white/20"></div>
             <!-- Text Label -->
-            <span class="absolute top-1/2 right-3 -translate-y-1/2 text-[10px] text-slate-400 font-bold whitespace-nowrap" style="writing-mode: vertical-rl;">
-              {{ store.phases[store.intersectionType === '3-way' ? 1 : 2]?.name || (store.intersectionType === '3-way' ? 'Derecha' : 'Este') }}
+            <span class="absolute top-1/2 right-3 -translate-y-1/2 py-1 bg-[#1e293b] text-[10px] text-slate-400 font-bold whitespace-nowrap" style="writing-mode: vertical-rl;">
+              {{ APPROACHES.E }}
             </span>
             <!-- Semáforos -->
             <div class="absolute top-2 left-2 flex flex-col gap-1.5 bg-dark-900 p-1.5 rounded-xl border border-white/10 shadow-lg" v-if="physicalSides[2]?.length">
@@ -312,8 +291,8 @@ const physicalSides = computed(() => {
             <!-- Marcas viales -->
             <div class="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-0.5 bg-dashed bg-white/20"></div>
             <!-- Text Label -->
-            <span class="absolute top-1/2 left-3 -translate-y-1/2 text-[10px] text-slate-400 font-bold whitespace-nowrap" style="writing-mode: vertical-rl; transform: rotate(180deg);">
-              {{ store.phases[store.intersectionType === '3-way' ? 0 : 3]?.name || (store.intersectionType === '3-way' ? 'Izquierda' : 'Oeste') }}
+            <span class="absolute top-1/2 left-3 py-1 bg-[#1e293b] text-[10px] text-slate-400 font-bold whitespace-nowrap" style="writing-mode: vertical-rl; transform: translateY(-50%) rotate(180deg);">
+              {{ APPROACHES.W }}
             </span>
             <!-- Semáforos -->
             <div class="absolute bottom-2 right-2 flex flex-col gap-1.5 bg-dark-900 p-1.5 rounded-xl border border-white/10 shadow-lg" v-if="physicalSides[3]?.length">

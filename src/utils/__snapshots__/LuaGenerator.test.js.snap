@@ -1,0 +1,139 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generateLua - script completo > plantilla de 4 fases con giros en CTe 05 1`] = `
+"-- Semaluca Engine v2.0
+-- Controlador: CTe 05
+-- Intersección: 4-WAY
+-- Generado Automáticamente
+
+local component = require("component")
+local traffic = component.traffic_light_card
+local os = require("os")
+local sides = require("sides")
+local colors = require("colors")
+
+local rs = nil
+if component.isAvailable("redstone") then
+  rs = component.redstone
+end
+
+function setBundledOutput(color, state)
+  if rs then rs.setBundledOutput(sides.back, {[color] = state}) end
+end
+
+setBundledOutput(colors.white, 200)
+
+local trafficLight = traffic.listBlockPos()
+local current_state = {}
+
+function apply(id, colors, force_flash)
+  local pos = trafficLight[id]
+  if not pos then return end
+  local old = current_state[id] or {}
+  local new_map = {}
+  for _, c in ipairs(colors) do
+    local real_c = c
+    local do_flash = force_flash or false
+    if string.find(c, "_Blink$") then
+      real_c = string.sub(c, 1, -7)
+      do_flash = true
+    end
+    new_map[real_c] = true
+    traffic.setState(pos[1], pos[2], pos[3], real_c, true, do_flash)
+  end
+  for c, _ in pairs(old) do
+    if not new_map[c] then
+      traffic.setState(pos[1], pos[2], pos[3], c, false, false)
+    end
+  end
+  current_state[id] = new_map
+end
+
+function setAll(states)
+  for id, red_colors in pairs(RED_STATES) do
+    if states[id] then
+      apply(id, states[id], false)
+    else
+      apply(id, red_colors, false)
+    end
+  end
+  for id, colors in pairs(states) do
+    if not RED_STATES[id] then
+      apply(id, colors, false)
+    end
+  end
+end
+
+function turnOnAll(color, flash)
+  for i=1, #trafficLight do apply(i, {color}, flash) end
+end
+
+local SEQUENCE = {
+  -- Fase 1: Fase
+  { states = {[1]={"GreenArrowLeft", "Red"}, [2]={"GreenArrowLeft", "Red"}}, duration = 3 },
+  { states = {[1]={"GreenArrowLeft_Blink", "Red"}, [2]={"GreenArrowLeft_Blink", "Red"}}, duration = 7 },
+  -- Fase 2: Fase
+  { states = {[1]={"StraightGreen", "Green"}, [2]={"StraightGreen", "Green"}}, duration = 20 },
+  { states = {[1]={"Yellow"}, [2]={"Yellow"}}, duration = 3 },
+  { states = {[1]={"Red"}, [2]={"Red"}}, duration = 2 },
+  -- Fase 3: Fase
+  { states = {[3]={"GreenArrowLeft", "Red"}, [4]={"GreenArrowLeft", "Red"}}, duration = 3 },
+  { states = {[3]={"GreenArrowLeft_Blink", "Red"}, [4]={"GreenArrowLeft_Blink", "Red"}}, duration = 7 },
+  -- Fase 4: Fase
+  { states = {[3]={"StraightGreen", "Green"}, [4]={"StraightGreen", "Green"}}, duration = 20 },
+  { states = {[3]={"Yellow"}, [4]={"Yellow"}}, duration = 3 },
+  { states = {[3]={"Red"}, [4]={"Red"}}, duration = 2 },
+}
+
+
+RED_STATES = {
+  [1]={"Red"},
+  [2]={"Red"},
+  [3]={"Red"},
+  [4]={"Red"},
+}
+
+
+os.sleep(1)
+setBundledOutput(colors.cyan, 200)
+
+
+-- Secuencia Inicial (CTe 05)
+for i=1, 8 do
+  turnOnAll("Yellow", false)
+  os.sleep(0.5)
+  turnOnAll("Red", false)
+  os.sleep(0.5)
+end
+
+
+
+
+local function main()
+  while true do
+    for _, step in ipairs(SEQUENCE) do
+      if type(step.states) == "string" and step.states == "ALL_RED" then
+        turnOnAll("Red", false)
+      else
+        setAll(step.states)
+      end
+      os.sleep(step.duration)
+    end
+
+  end
+end
+
+local success, err = pcall(main)
+if not success then
+  local errorMsg = tostring(err)
+  if string.find(errorMsg, "interrupted") then
+    print("\\n[!] Interrupcion manual detectada. Asegurando cruce.")
+    turnOnAll("Red", true)
+  else
+    print("\\n[X] Error detectado: " .. errorMsg)
+    print("Activando emergencia global.")
+    turnOnAll("Yellow", true)
+  end
+end
+"
+`;

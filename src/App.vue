@@ -22,7 +22,7 @@ if (authStore.isAdmin) {
 </script>
 
 <template>
-  <div class="min-h-screen w-full bg-dark-900 flex flex-col font-sans relative selection:bg-accent-yellow/30 text-white">
+  <div class="min-h-screen w-full bg-dark-900 flex flex-col font-sans relative overflow-clip selection:bg-accent-yellow/30 text-white">
     <!-- Ambient Background Glows -->
     <div class="absolute -top-40 -left-40 w-[600px] h-[600px] bg-accent-yellow/10 rounded-full blur-[120px] pointer-events-none mix-blend-screen"></div>
     <div class="absolute -bottom-40 -right-40 w-[800px] h-[800px] bg-white/5 rounded-full blur-[150px] pointer-events-none mix-blend-screen"></div>

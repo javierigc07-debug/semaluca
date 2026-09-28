@@ -1,0 +1,119 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useTrafficStore } from './trafficStore'
+
+const signalsOf = store => store.phases.map(p => p.signals.map(s => `${s.type}:${s.lights}`))
+
+describe('trafficStore', () => {
+  let store
+
+  beforeEach(() => {
+    const data = {}
+    vi.stubGlobal('localStorage', {
+      getItem: key => data[key] ?? null,
+      setItem: (key, value) => { data[key] = String(value) },
+      removeItem: key => { delete data[key] }
+    })
+    setActivePinia(createPinia())
+    store = useTrafficStore()
+    store.presets = store.getDefaultPresets()
+  })
+
+  describe('loadPreset', () => {
+    it('respeta las luces y los tipos de la plantilla de giros', () => {
+      store.lightsCount = 4
+      store.loadPreset('advanced-4')
+      expect(signalsOf(store)).toEqual([
+        ['Left:1', 'Left:2'],
+        ['Straight:1', 'Straight:2'],
+        ['Left:3', 'Left:4'],
+        ['Straight:3', 'Straight:4']
+      ])
+      expect(store.validationErrors).toEqual([])
+    })
+
+    it('con más semáforos que la plantilla reparte cada luz en un bloque', () => {
+      store.lightsCount = 8
+      store.loadPreset('advanced-4')
+      expect(signalsOf(store)[0]).toEqual(['Left:1, 2', 'Left:3, 4'])
+      expect(signalsOf(store)[3]).toEqual(['Straight:5, 6', 'Straight:7, 8'])
+      expect(store.validationErrors).toEqual([])
+    })
+
+    it('con un reparto desigual sigue coincidiendo con la ubicación por defecto', () => {
+      store.lightsCount = 6
+      store.loadPreset('basic-2')
+      expect(signalsOf(store)).toEqual([['Full:1, 2', 'Full:3, 4'], ['Full:5', 'Full:6']])
+      expect(store.validationErrors).toEqual([])
+    })
+
+    it('con menos semáforos que la plantilla mantiene sus IDs', () => {
+      store.lightsCount = 2
+      store.loadPreset('advanced-4')
+      expect(signalsOf(store)[2]).toEqual(['Left:3', 'Left:4'])
+    })
+
+    it('genera IDs de señal únicos', () => {
+      store.loadPreset('advanced-4')
+      const ids = store.phases.flatMap(p => p.signals.map(s => s.id))
+      expect(new Set(ids).size).toBe(ids.length)
+    })
+
+    it('aplica las ubicaciones guardadas en la plantilla', () => {
+      store.presets.push({
+        id: 'custom-preset',
+        intersectionType: '4-way',
+        lightApproaches: { 1: 'E', 2: 'W' },
+        phases: [{ name: 'A', greenTime: 10, signals: [{ type: 'Full', lights: '1, 2' }] }]
+      })
+      store.lightsCount = 2
+      store.loadPreset('custom-preset')
+      expect(store.lightApproachMap).toEqual({ 1: 'E', 2: 'W' })
+      expect(store.validationErrors).toEqual([])
+    })
+
+    it('descarta los cambios de ubicación anteriores', () => {
+      store.setLightApproach(3, 'S')
+      store.loadPreset('basic-2')
+      expect(store.lightApproachMap[3]).toBe('E')
+    })
+
+    it('no toca las fases si la plantilla no existe', () => {
+      const before = JSON.stringify(store.phases)
+      store.loadPreset('no-existe')
+      expect(JSON.stringify(store.phases)).toBe(before)
+    })
+  })
+
+  describe('ubicación de las luces', () => {
+    it('setIntersectionType reinicia las ubicaciones', () => {
+      store.setLightApproach(1, 'E')
+      store.setIntersectionType('4-way')
+      expect(store.lightApproaches).toEqual({})
+      expect(store.lightApproachMap[1]).toBe('N')
+    })
+
+    it('se guardan y se cargan con el proyecto', () => {
+      store.setIntersectionType('4-way')
+      store.setLightApproach(3, 'S')
+      store.saveCurrentConfig('Prueba')
+      const id = store.savedConfigs[0].id
+
+      store.setIntersectionType('4-way')
+      store.loadConfig(id)
+      expect(store.lightApproachMap[3]).toBe('S')
+    })
+  })
+
+  describe('validationErrors', () => {
+    it('detecta la colisión y desaparece al mover la luz', () => {
+      store.setIntersectionType('4-way')
+      store.addSignalToPhase(store.phases[0].id)
+      store.phases[0].signals[1].lights = '3'
+      expect(store.validationErrors).toHaveLength(1)
+
+      store.setLightApproach(3, 'S')
+      expect(store.validationErrors).toEqual([])
+    })
+  })
+})

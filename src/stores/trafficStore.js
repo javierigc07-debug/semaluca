@@ -1,5 +1,9 @@
 import { defineStore } from 'pinia'
 import { useAuthStore } from './authStore'
+import { getLightApproaches, findPhaseConflicts, parseLightIds, splitIntoGroups } from '../utils/conflicts'
+
+let idSeq = 0
+const nextId = () => `${Date.now().toString(36)}-${++idSeq}`
 
 export const SIGNAL_TYPES = {
   Full: { name: 'Círculo Completo', green: 'Green', yellow: 'Yellow', red: 'Red' },
@@ -17,6 +21,7 @@ export const useTrafficStore = defineStore('traffic', {
     currentStep: 0, // 0: Welcome, 1: Setup, 2: Config, 3: Phases, 4: Export/Simulate
     intersectionType: '4-way', // '4-way', '3-way', 'custom'
     lightsCount: 4,
+    lightApproaches: {}, // { [idLuz]: 'N' | 'E' | 'S' | 'W' } solo con lo que cambie el usuario
     globalSettings: {
       globalYellowTime: 3,
       globalRedTime: 2,
@@ -49,70 +54,14 @@ export const useTrafficStore = defineStore('traffic', {
         return total + phase.greenTime + state.globalSettings.globalYellowTime + state.globalSettings.globalRedTime
       }, 0)
     },
-    validationErrors: (state) => {
-      const errors = []
-      if (state.intersectionType === 'custom') return errors // Validation is too complex for custom setup
-
-      // Determine sides based on the first phases (same logic as ExportView)
-      const sides = []
-      const seenIds = new Set()
-      for (let i = 0; i < (state.intersectionType === '3-way' ? 3 : 4); i++) {
-        const phase = state.phases[i]
-        const idsForSide = []
-        if (phase) {
-          phase.signals.forEach(s => {
-            if (s.lights) {
-              s.lights.split(',').forEach(l => {
-                const id = parseInt(l.trim())
-                if (!isNaN(id) && !seenIds.has(id)) {
-                  idsForSide.push(id)
-                  seenIds.add(id)
-                }
-              })
-            }
-          })
-        }
-        sides.push(idsForSide)
-      }
-
-      // 4-way: 0=N, 1=S, 2=E, 3=W. Axis1 = 0,1. Axis2 = 2,3.
-      // 3-way: 0=Left(W), 1=Right(E), 2=Center(N). Axis1 = 2. Axis2 = 0,1.
-      let axis1 = []
-      let axis2 = []
-      
-      if (state.intersectionType === '4-way') {
-        axis1 = [...sides[0], ...(sides[1] || [])]
-        axis2 = [...(sides[2] || []), ...(sides[3] || [])]
-      } else if (state.intersectionType === '3-way') {
-        axis1 = [...(sides[2] || [])]
-        axis2 = [...sides[0], ...(sides[1] || [])]
-      }
-
-      // Check each phase for conflicts
-      state.phases.forEach((phase, index) => {
-        let hasAxis1 = false
-        let hasAxis2 = false
-
-        phase.signals.forEach(sig => {
-          if (!sig.lights) return
-          // If the signal is not a "green" or "yellow" type, we might ignore it, 
-          // but for now let's assume any active signal that isn't purely "Red" or "NoTurn" might conflict.
-          const isGreenOrActive = sig.type !== 'NoLeftTurn' && sig.type !== 'NoRightTurn'
-          if (!isGreenOrActive) return
-
-          sig.lights.split(',').forEach(l => {
-            const id = parseInt(l.trim())
-            if (axis1.includes(id)) hasAxis1 = true
-            if (axis2.includes(id)) hasAxis2 = true
-          })
-        })
-
-        if (hasAxis1 && hasAxis2) {
-          errors.push(`Posible colisión en la ${phase.name}: Se activan luces en ejes que se cruzan simultáneamente.`)
-        }
+    // Brazo del cruce (N/E/S/W) en el que está cada luz
+    lightApproachMap: (state) => getLightApproaches(state),
+    validationErrors(state) {
+      return findPhaseConflicts({
+        intersectionType: state.intersectionType,
+        phases: state.phases,
+        approaches: this.lightApproachMap
       })
-
-      return errors
     }
   },
   actions: {
@@ -121,7 +70,8 @@ export const useTrafficStore = defineStore('traffic', {
     },
     setIntersectionType(type) {
       this.intersectionType = type
-      
+      this.lightApproaches = {}
+
       const createPhases = (phaseCount, names) => {
         const generatedPhases = []
         for (let i = 0; i < phaseCount; i++) {
@@ -161,6 +111,9 @@ export const useTrafficStore = defineStore('traffic', {
       } else {
         this.phases = []
       }
+    },
+    setLightApproach(lightId, leg) {
+      this.lightApproaches = { ...this.lightApproaches, [lightId]: leg }
     },
     addPhase() {
       this.phases.push({
@@ -336,39 +289,40 @@ export const useTrafficStore = defineStore('traffic', {
     // Nueva función para cargar plantillas
     loadPreset(presetId) {
       const preset = this.presets.find(p => p.id === presetId)
-      if (preset) {
-        this.intersectionType = preset.intersectionType || '4-way'
-        // Deep copy phases to avoid reference mutation
-        const presetPhases = JSON.parse(JSON.stringify(preset.phases))
-        const phaseCount = presetPhases.length
-        
-        const baseCount = Math.floor(this.lightsCount / phaseCount)
-        let remainder = this.lightsCount % phaseCount
-        let currentLightId = 1
+      if (!preset) return
 
-        presetPhases.forEach((p, index) => {
-          p.id = p.id || Date.now() + index
-          if (!p.yellowTime) p.yellowTime = this.globalSettings.globalYellowTime
-          if (!p.redTime) p.redTime = this.globalSettings.globalRedTime
-          
-          p.signals = []
-          const lightsForThisPhase = baseCount + (remainder > 0 ? 1 : 0)
-          if (remainder > 0) remainder--
-          
-          const originalType = (preset.phases[index].signals && preset.phases[index].signals[0]) 
-            ? preset.phases[index].signals[0].type 
-            : 'Full'
+      this.intersectionType = preset.intersectionType || '4-way'
+      // Deep copy phases to avoid reference mutation
+      const presetPhases = JSON.parse(JSON.stringify(preset.phases || []))
 
-          for (let k = 0; k < lightsForThisPhase; k++) {
-            p.signals.push({
-              id: Date.now() + currentLightId,
-              lights: currentLightId.toString(),
-              type: originalType
-            })
-            currentLightId++
-          }
-        })
-        this.phases = presetPhases
+      // Se respetan las luces de la plantilla. Si el cruce tiene más semáforos que
+      // la plantilla, cada luz de la plantilla pasa a controlar un bloque contiguo
+      // de luces reales (mismo reparto que usa getLightApproaches).
+      let presetLightCount = 0
+      presetPhases.forEach(p => (p.signals || []).forEach(sig => {
+        parseLightIds(sig.lights).forEach(id => { presetLightCount = Math.max(presetLightCount, id) })
+      }))
+      const realCount = Number(this.lightsCount) || 0
+      const groups = realCount > presetLightCount
+        ? splitIntoGroups(realCount, presetLightCount)
+        : null
+      const mapLight = id => (groups ? groups[id - 1] || [] : [id])
+
+      presetPhases.forEach(p => {
+        p.id = p.id || nextId()
+        if (!p.yellowTime) p.yellowTime = this.globalSettings.globalYellowTime
+        if (!p.redTime) p.redTime = this.globalSettings.globalRedTime
+        p.signals = (p.signals || []).map(sig => ({
+          id: nextId(),
+          type: sig.type || 'Full',
+          lights: parseLightIds(sig.lights).flatMap(mapLight).join(', ')
+        }))
+      })
+      this.phases = presetPhases
+
+      this.lightApproaches = {}
+      for (const [id, leg] of Object.entries(preset.lightApproaches || {})) {
+        for (const realId of mapLight(Number(id))) this.lightApproaches[realId] = leg
       }
     },
     
@@ -381,6 +335,7 @@ export const useTrafficStore = defineStore('traffic', {
           intersectionType: this.intersectionType,
           hardwareModel: this.hardwareModel,
           lightsCount: this.lightsCount,
+          lightApproaches: { ...this.lightApproaches },
           globalSettings: JSON.parse(JSON.stringify(this.globalSettings)),
           phases: JSON.parse(JSON.stringify(this.phases))
         }
@@ -398,6 +353,7 @@ export const useTrafficStore = defineStore('traffic', {
         this.intersectionType = config.data.intersectionType
         this.hardwareModel = config.data.hardwareModel || 'NPB-54'
         this.lightsCount = config.data.lightsCount
+        this.lightApproaches = { ...(config.data.lightApproaches || {}) }
         this.globalSettings = JSON.parse(JSON.stringify(config.data.globalSettings))
         this.phases = JSON.parse(JSON.stringify(config.data.phases))
       }

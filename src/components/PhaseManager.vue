@@ -1,8 +1,10 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useTrafficStore, SIGNAL_TYPES } from '../stores/trafficStore'
+import { APPROACHES, getLegsForDisplay } from '../utils/conflicts'
 
 const store = useTrafficStore()
+const legOptions = computed(() => getLegsForDisplay(store.intersectionType))
 const showTemplatesModal = ref(false)
 const showConfirmModal = ref(false)
 const pendingPresetType = ref(null)
@@ -138,6 +140,30 @@ const cancelPreset = () => {
         </div>
       </div>
     </transition>
+
+    <!-- Ubicación física de cada luz (la usa la validación de colisiones) -->
+    <div v-if="Object.keys(store.lightApproachMap).length" class="p-4 bg-dark-900/60 border border-white/5 rounded-2xl">
+      <div class="flex items-baseline justify-between gap-4 mb-3 flex-wrap">
+        <span class="text-sm font-bold text-slate-300">Ubicación de los semáforos</span>
+        <span class="text-xs text-slate-500">Brazo del cruce por el que llega el tráfico que controla cada luz.</span>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <label
+          v-for="(leg, id) in store.lightApproachMap"
+          :key="id"
+          class="flex items-center gap-2 bg-dark-800 border border-white/5 rounded-lg pl-3 pr-1 py-1 text-sm text-slate-300"
+        >
+          Luz {{ id }}
+          <select
+            :value="leg"
+            @change="store.setLightApproach(id, $event.target.value)"
+            class="bg-dark-900 border border-white/5 rounded-md px-2 py-1 text-white focus:outline-none focus:border-accent-yellow text-sm"
+          >
+            <option v-for="opt in legOptions" :key="opt" :value="opt">{{ APPROACHES[opt] }}</option>
+          </select>
+        </label>
+      </div>
+    </div>
 
     <!-- Panel de Advertencias (Validaciones Lógicas) -->
     <div v-if="store.validationErrors && store.validationErrors.length > 0" class="mt-4 p-4 bg-accent-yellow/10 border border-accent-yellow/30 rounded-xl relative overflow-hidden">
