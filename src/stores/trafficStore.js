@@ -1,20 +1,12 @@
 import { defineStore } from 'pinia'
 import { useAuthStore } from './authStore'
 import { getLightApproaches, findPhaseConflicts, parseLightIds, splitIntoGroups } from '../utils/conflicts'
+import { buildSequence } from '../utils/sequence'
+
+export { SIGNAL_TYPES } from '../utils/signalTypes'
 
 let idSeq = 0
 const nextId = () => `${Date.now().toString(36)}-${++idSeq}`
-
-export const SIGNAL_TYPES = {
-  Full: { name: 'Círculo Completo', green: 'Green', yellow: 'Yellow', red: 'Red' },
-  Straight: { name: 'Flecha Recto', green: 'StraightGreen', yellow: 'Yellow', red: 'Red' },
-  Left: { name: 'Flecha Izquierda', green: 'GreenArrowLeft', yellow: 'Yellow', red: 'Red' },
-  Right: { name: 'Flecha Derecha', green: 'GreenArrowRight', yellow: 'Yellow', red: 'Red' },
-  UTurn: { name: 'Vuelta en U', green: 'GreenArrowUTurn', yellow: 'Yellow', red: 'Red' },
-  Crosswalk: { name: 'Peatonal', green: 'Cross', yellow: 'DontCross', red: 'DontCross' },
-  NoLeftTurn: { name: 'Prohibido Izquierda', green: 'NoLeftTurn', yellow: 'NoLeftTurn', red: 'NoLeftTurn' },
-  NoRightTurn: { name: 'Prohibido Derecha', green: 'NoRightTurn', yellow: 'NoRightTurn', red: 'NoRightTurn' }
-}
 
 export const useTrafficStore = defineStore('traffic', {
   state: () => ({
@@ -30,7 +22,8 @@ export const useTrafficStore = defineStore('traffic', {
       nightModeStart: 23,
       nightModeEnd: 5,
       nightModeAction: 'blink',
-      nightModeGreenTime: 10
+      nightModeGreenTime: 10,
+      nightMainAxis: null // 'NS' | 'EW'; null = según el tipo de cruce
     },
     hardwareModel: 'CTe 05', // 'NPB-54', 'PMB-3312', 'CTe 05', 'DgA3', 'Int-sp'
     savedConfigs: [], // Added to store saved projects
@@ -39,9 +32,7 @@ export const useTrafficStore = defineStore('traffic', {
       { 
         id: 1, 
         name: 'Fase 1', 
-        greenTime: 15, 
-        yellowTime: 3, 
-        redTime: 2, 
+        greenTime: 15,
         signals: [
           { id: 101, lights: '1', type: 'Full' }
         ] 
@@ -49,11 +40,7 @@ export const useTrafficStore = defineStore('traffic', {
     ]
   }),
   getters: {
-    totalCycleTime: (state) => {
-      return state.phases.reduce((total, phase) => {
-        return total + phase.greenTime + state.globalSettings.globalYellowTime + state.globalSettings.globalRedTime
-      }, 0)
-    },
+    totalCycleTime: (state) => buildSequence(state).reduce((total, step) => total + step.duration, 0),
     // Brazo del cruce (N/E/S/W) en el que está cada luz
     lightApproachMap: (state) => getLightApproaches(state),
     validationErrors(state) {
@@ -71,6 +58,7 @@ export const useTrafficStore = defineStore('traffic', {
     setIntersectionType(type) {
       this.intersectionType = type
       this.lightApproaches = {}
+      this.globalSettings.nightMainAxis = null
 
       const createPhases = (phaseCount, names) => {
         const generatedPhases = []
@@ -212,8 +200,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p1',
               name: 'Norte / Sur',
               greenTime: 15,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 1, type: 'Full', lights: '1' },
                 { id: 2, type: 'Full', lights: '2' }
@@ -223,8 +209,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p2',
               name: 'Este / Oeste',
               greenTime: 15,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 3, type: 'Full', lights: '3' },
                 { id: 4, type: 'Full', lights: '4' }
@@ -241,8 +225,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p1',
               name: 'Giro Norte / Sur',
               greenTime: 10,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 1, type: 'Left', lights: '1' },
                 { id: 2, type: 'Left', lights: '2' }
@@ -252,8 +234,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p2',
               name: 'Recto Norte / Sur',
               greenTime: 20,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 3, type: 'Straight', lights: '1' },
                 { id: 4, type: 'Straight', lights: '2' }
@@ -263,8 +243,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p3',
               name: 'Giro Este / Oeste',
               greenTime: 10,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 5, type: 'Left', lights: '3' },
                 { id: 6, type: 'Left', lights: '4' }
@@ -274,8 +252,6 @@ export const useTrafficStore = defineStore('traffic', {
               id: 'p4',
               name: 'Recto Este / Oeste',
               greenTime: 20,
-              yellowTime: 3,
-              redTime: 2,
               signals: [
                 { id: 7, type: 'Straight', lights: '3' },
                 { id: 8, type: 'Straight', lights: '4' }
@@ -310,8 +286,9 @@ export const useTrafficStore = defineStore('traffic', {
 
       presetPhases.forEach(p => {
         p.id = p.id || nextId()
-        if (!p.yellowTime) p.yellowTime = this.globalSettings.globalYellowTime
-        if (!p.redTime) p.redTime = this.globalSettings.globalRedTime
+        // Ámbar y rojo son globales; las plantillas guardadas antes los llevaban por fase
+        delete p.yellowTime
+        delete p.redTime
         p.signals = (p.signals || []).map(sig => ({
           id: nextId(),
           type: sig.type || 'Full',

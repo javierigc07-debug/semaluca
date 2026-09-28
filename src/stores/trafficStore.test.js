@@ -78,6 +78,14 @@ describe('trafficStore', () => {
       expect(store.lightApproachMap[3]).toBe('E')
     })
 
+    it('quita los tiempos de ámbar y rojo por fase de plantillas antiguas', () => {
+      store.loadPreset('advanced-4')
+      store.presets.push({ id: 'old', intersectionType: '4-way', phases: [{ name: 'A', greenTime: 10, yellowTime: 9, redTime: 9, signals: [] }] })
+      store.loadPreset('old')
+      expect(store.phases[0]).not.toHaveProperty('yellowTime')
+      expect(store.phases[0]).not.toHaveProperty('redTime')
+    })
+
     it('no toca las fases si la plantilla no existe', () => {
       const before = JSON.stringify(store.phases)
       store.loadPreset('no-existe')
@@ -102,6 +110,18 @@ describe('trafficStore', () => {
       store.setIntersectionType('4-way')
       store.loadConfig(id)
       expect(store.lightApproachMap[3]).toBe('S')
+    })
+  })
+
+  describe('totalCycleTime', () => {
+    it('suma los pasos reales, incluida la transición sin ámbar del CTe 05', () => {
+      store.loadPreset('advanced-4')
+      store.hardwareModel = 'CTe 05'
+      // Giro 10 (3 + 7 parpadeo), Recto 20 + 3 + 2, dos veces
+      expect(store.totalCycleTime).toBe(70)
+      store.hardwareModel = 'DgA3'
+      // Giro 10 + rojo 2 (las flechas no tienen ámbar), Recto 20 + 3 + 2, dos veces
+      expect(store.totalCycleTime).toBe(74)
     })
   })
 

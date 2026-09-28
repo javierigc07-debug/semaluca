@@ -34,6 +34,18 @@ const MOVEMENT_NAMES = {
   pedestrian: 'peatones'
 }
 
+// Ejes posibles para la avenida principal del modo nocturno intermitente
+export const MAIN_AXES = {
+  NS: ['N', 'S'],
+  EW: ['E', 'W']
+}
+
+// En un cruce en T la avenida es la que atraviesa (Este - Oeste)
+export function resolveMainAxis(intersectionType, axis) {
+  if (MAIN_AXES[axis]) return axis
+  return intersectionType === '3-way' ? 'EW' : 'NS'
+}
+
 export function getLegs(intersectionType) {
   return LEGS_BY_TYPE[intersectionType] || LEGS_BY_TYPE['4-way']
 }

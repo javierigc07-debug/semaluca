@@ -1,154 +1,38 @@
-import { SIGNAL_TYPES } from '../stores/trafficStore'
+import { buildSequence, buildRedStates } from './sequence'
+import { getLightApproaches, findPhaseConflicts, resolveMainAxis, MAIN_AXES } from './conflicts'
 
 export function generateLua(store) {
+  const settings = store.globalSettings
+  const steps = buildSequence(store)
+  const nightReduced = settings.nightModeEnabled && settings.nightModeAction !== 'blink'
+  const approaches = getLightApproaches(store)
+
   let phasesData = 'local SEQUENCE = {\n'
-  
-  if (store.phases.length === 0) {
+  store.phases.forEach((phase, index) => {
+    phasesData += `  -- Fase ${index + 1}: ${phase.name || 'Sin nombre'}\n`
+    for (const step of steps.filter(s => s.phaseIndex === index)) {
+      const elements = Object.entries(step.states)
+        .map(([id, aspects]) => `[${id}]={${aspects.map(a => `"${a}"`).join(', ')}}`)
+      const night = nightReduced ? `, night = ${step.nightDuration}` : ''
+      phasesData += `  { states = {${elements.join(', ')}}, duration = ${step.duration}${night} },\n`
+    }
+  })
+  // Sin pasos el bucle principal giraría sin os.sleep() y OpenComputers lo mataría
+  if (steps.length === 0) {
     phasesData += '  { states = {}, duration = 1 },\n'
-  } else {
-    store.phases.forEach((phase, index) => {
-      const signals = phase.signals || []
-      
-      phasesData += `  -- Fase ${index + 1}: ${phase.name || 'Sin nombre'}\n`
-
-      const generateCycle = (aspectKey, duration, leftToFullIds = new Set(), isBlinkPhase = false) => {
-        if (signals.length === 0) return
-        if (duration == null || duration <= 0) return
-        
-        let idToAspects = {}
-        let fullIds = new Set()
-        
-        signals.forEach(sig => {
-           if (sig.type === 'Full' || sig.type === 'Straight') {
-              if (sig.lights) sig.lights.split(',').forEach(id => {
-                  const num = parseInt(id.trim())
-                  if (!isNaN(num)) fullIds.add(num)
-              })
-           }
-        })
-
-        signals.forEach(sig => {
-          // Durante la fase amarilla, SOLO las señales Full y Straight emiten Yellow.
-          // Las flechas (Left, Right, UTurn) y peatones se OMITEN del ciclo amarillo por completo:
-          // setAll() del Lua usará RED_STATES para ellas, sin forzar ninguna transición de estado.
-          const isYellowPhase = aspectKey === 'yellow'
-          const canShowYellow = sig.type === 'Full' || sig.type === 'Straight'
-          if (isYellowPhase && !canShowYellow) return
-
-          const typeDef = SIGNAL_TYPES[sig.type] || SIGNAL_TYPES.Full
-          let aspectName = typeDef[aspectKey]
-          
-          if (sig.lights) {
-            sig.lights.split(',').forEach(id => {
-              const num = parseInt(id.trim())
-              if (!isNaN(num)) {
-                if (!idToAspects[num]) idToAspects[num] = new Set()
-                
-                let finalAspect = aspectName
-                if (isBlinkPhase && leftToFullIds.has(num) && sig.type === 'Left' && aspectKey === 'green') {
-                  finalAspect = finalAspect + '_Blink'
-                }
-                
-                idToAspects[num].add(finalAspect)
-                
-                if (sig.type === 'Straight' && aspectKey === 'green') {
-                  idToAspects[num].add('Green')
-                }
-
-                if (sig.type === 'Full' && aspectKey === 'green') {
-                  idToAspects[num].add('StraightGreen')
-                }
-                
-                // Lógica de Rojo Protegido: flechas siempre con Red en verde
-                // (salvo que el mismo ID ya esté cubierto por un Full en la misma fase)
-                if (aspectKey === 'green' && (sig.type === 'Left' || sig.type === 'Right' || sig.type === 'UTurn') && !fullIds.has(num)) {
-                   idToAspects[num].add('Red')
-                }
-              }
-            })
-          }
-        })
-
-        if (Object.keys(idToAspects).length > 0) {
-          let elements = []
-          for (let id in idToAspects) {
-             const aspects = Array.from(idToAspects[id]).map(a => `"${a}"`).join(', ')
-             elements.push(`[${id}]={${aspects}}`)
-          }
-          phasesData += `  { states = {${elements.join(', ')}}, duration = ${duration} },\n`
-        }
-      }
-
-      let skipYellowRed = false
-      let leftToFullIds = new Set()
-      if (store.hardwareModel === 'CTe 05') {
-        const nextPhase = store.phases[(index + 1) % store.phases.length]
-        if (nextPhase && nextPhase.signals) {
-          signals.forEach(sig => {
-            if (sig.type === 'Left' && sig.lights) {
-              sig.lights.split(',').forEach(id => {
-                 const num = parseInt(id.trim())
-                 if (!isNaN(num)) {
-                   nextPhase.signals.forEach(nextSig => {
-                     if ((nextSig.type === 'Full' || nextSig.type === 'Straight') && nextSig.lights) {
-                       nextSig.lights.split(',').forEach(nextId => {
-                         if (parseInt(nextId.trim()) === num) {
-                           leftToFullIds.add(num)
-                           skipYellowRed = true
-                         }
-                       })
-                     }
-                   })
-                 }
-              })
-            }
-          })
-        }
-      }
-
-      // --- CICLO VERDE ---
-      if (skipYellowRed && phase.greenTime > 7) {
-         generateCycle('green', phase.greenTime - 7, leftToFullIds, false)
-         generateCycle('green', 7, leftToFullIds, true)
-      } else {
-         generateCycle('green', phase.greenTime)
-      }
-      
-      if (!skipYellowRed) {
-        // --- CICLO AMARILLO ---
-        generateCycle('yellow', store.globalSettings.globalYellowTime)
-        
-        // --- CICLO ROJO ---
-        generateCycle('red', store.globalSettings.globalRedTime)
-      }
-    })
   }
-  
   phasesData += '}\n'
 
   let nightModeLua = ''
-  if (store.globalSettings.nightModeEnabled) {
-    const startHour = store.globalSettings.nightModeStart
-    const endHour = store.globalSettings.nightModeEnd
-    
-    let mainAvenueIds = new Set()
-    if (store.phases[0] && store.phases[0].signals) {
-       store.phases[0].signals.forEach(sig => {
-          if (sig.lights) sig.lights.split(',').forEach(id => {
-             const num = parseInt(id.trim())
-             if (!isNaN(num)) mainAvenueIds.add(num)
-          })
-       })
-    }
-    if (store.intersectionType === '4-way' && store.phases[1] && store.phases[1].signals) {
-       store.phases[1].signals.forEach(sig => {
-          if (sig.lights) sig.lights.split(',').forEach(id => {
-             const num = parseInt(id.trim())
-             if (!isNaN(num)) mainAvenueIds.add(num)
-          })
-       })
-    }
-    
+  if (settings.nightModeEnabled) {
+    const startHour = settings.nightModeStart
+    const endHour = settings.nightModeEnd
+
+    const mainLegs = MAIN_AXES[resolveMainAxis(store.intersectionType, settings.nightMainAxis)]
+    const mainAvenueIds = Object.keys(approaches)
+      .filter(id => mainLegs.includes(approaches[id]))
+      .map(Number)
+
     nightModeLua += `
 function isNightMode()
   local h = tonumber(os.date("%H")) or 0
@@ -161,10 +45,10 @@ function isNightMode()
 end
 `
 
-    if (store.globalSettings.nightModeAction === 'blink') {
+    if (settings.nightModeAction === 'blink') {
       nightModeLua += `
 function applyNightBlink()
-  local main_ids = {${Array.from(mainAvenueIds).join(', ')}}
+  local main_ids = {${mainAvenueIds.join(', ')}}
   local is_main = {}
   for _, v in ipairs(main_ids) do is_main[v] = true end
   for id=1, #trafficLight do
@@ -180,33 +64,21 @@ end
   }
 
   let redStatesData = 'RED_STATES = {\n'
-  let idToRedAspect = {}
-
-  store.phases.forEach(phase => {
-    (phase.signals || []).forEach(sig => {
-      const typeDef = SIGNAL_TYPES[sig.type] || SIGNAL_TYPES.Full
-      let aspectName = typeDef['red'] || 'Red'
-      if (sig.lights) {
-        sig.lights.split(',').forEach(id => {
-          const num = parseInt(id.trim())
-          if (!isNaN(num)) {
-            idToRedAspect[num] = aspectName
-          }
-        })
-      }
-    })
-  })
-
-  for (let id in idToRedAspect) {
-    redStatesData += `  [${id}]={"${idToRedAspect[id]}"},\n`
+  for (const [id, aspect] of Object.entries(buildRedStates(store.phases))) {
+    redStatesData += `  [${id}]={"${aspect}"},\n`
   }
   redStatesData += '}\n'
+
+  const conflicts = findPhaseConflicts({ intersectionType: store.intersectionType, phases: store.phases, approaches })
+  const conflictsHeader = conflicts.length
+    ? `-- ADVERTENCIA: la configuración tiene posibles colisiones:\n${conflicts.map(c => `--   ${c}`).join('\n')}\n`
+    : ''
 
   const luaCode = `-- Semaluca Engine v2.0
 -- Controlador: ${store.hardwareModel}
 -- Intersección: ${store.intersectionType.toUpperCase()}
 -- Generado Automáticamente
-
+${conflictsHeader}
 local component = require("component")
 local traffic = component.traffic_light_card
 local os = require("os")
@@ -300,20 +172,12 @@ ${store.globalSettings.nightModeEnabled ? `    if isNightMode() then
 ${store.globalSettings.nightModeAction === 'blink' ? `      applyNightBlink()
       os.sleep(5) -- Comprueba la hora cada 5 segundos
 ` : `      for _, step in ipairs(SEQUENCE) do
-        local isGreenPhase = false
-        -- Asumimos que si no es rojo global y no es una fase muy corta, es verde
-        if type(step.states) == "table" and step.duration > 5 then
-          isGreenPhase = true
-        end
-        
-        if type(step.states) == "string" and step.states == "ALL_RED" then
-          turnOnAll("Red", false)
-        else
+        -- step.night: duración de este paso con el verde nocturno
+        local dur = step.night or step.duration
+        if dur > 0 then
           setAll(step.states)
+          os.sleep(dur)
         end
-        local dur = step.duration
-        if isGreenPhase then dur = ${store.globalSettings.nightModeGreenTime} end
-        os.sleep(dur)
       end`}
     else
 ` : ''}    for _, step in ipairs(SEQUENCE) do

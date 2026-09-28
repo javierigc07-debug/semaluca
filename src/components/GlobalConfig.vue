@@ -1,7 +1,14 @@
 <script setup>
+import { computed } from 'vue'
 import { useTrafficStore } from '../stores/trafficStore'
+import { resolveMainAxis } from '../utils/conflicts'
 
 const store = useTrafficStore()
+
+const mainAxis = computed(() => resolveMainAxis(store.intersectionType, store.globalSettings.nightMainAxis))
+const axisOptions = computed(() => store.intersectionType === '3-way'
+  ? [{ id: 'EW', label: 'Este – Oeste', desc: 'La avenida que atraviesa' }, { id: 'NS', label: 'Norte', desc: 'La calle del centro' }]
+  : [{ id: 'NS', label: 'Norte – Sur', desc: 'Luces de los brazos N y S' }, { id: 'EW', label: 'Este – Oeste', desc: 'Luces de los brazos E y O' }])
 </script>
 
 <template>
@@ -109,6 +116,25 @@ const store = useTrafficStore()
             </div>
 
             <transition name="fade">
+              <div v-if="store.globalSettings.nightModeAction === 'blink'" class="pt-2">
+                <label class="block text-sm font-medium text-slate-300 mb-2">Avenida Principal (ámbar intermitente)</label>
+                <div class="grid grid-cols-2 gap-3">
+                  <button
+                    v-for="opt in axisOptions"
+                    :key="opt.id"
+                    @click="store.globalSettings.nightMainAxis = opt.id"
+                    class="px-4 py-3 rounded-xl border text-left transition-all"
+                    :class="mainAxis === opt.id ? 'border-accent-yellow bg-accent-yellow/10 text-accent-yellow' : 'border-white/10 text-slate-400 hover:bg-white/5'"
+                  >
+                    <div class="font-bold">{{ opt.label }}</div>
+                    <div class="text-xs mt-1 opacity-80">{{ opt.desc }}</div>
+                  </button>
+                </div>
+                <p class="text-xs text-slate-500 mt-2">El resto de luces queda en rojo intermitente. Puedes ajustar en qué brazo está cada luz en el paso de Fases.</p>
+              </div>
+            </transition>
+
+            <transition name="fade">
               <div v-if="store.globalSettings.nightModeAction === 'reduced'" class="pt-2">
                 <label class="block text-sm font-medium text-slate-300 mb-1">Tiempo de Verde Nocturno (seg)</label>
                 <input 
@@ -117,7 +143,7 @@ const store = useTrafficStore()
                   min="1"
                   class="w-full bg-dark-800 border border-white/10 rounded-xl px-4 py-2 text-white focus:outline-none focus:border-accent-yellow focus:ring-1 focus:ring-accent-yellow transition-all"
                 />
-                <p class="text-xs text-slate-500 mt-2">Los tiempos de amarillo y rojo se mantienen igual por seguridad.</p>
+                <p class="text-xs text-slate-500 mt-2">Las fases con un verde más corto no se alargan. Los tiempos de amarillo y rojo se mantienen igual por seguridad.</p>
               </div>
             </transition>
 

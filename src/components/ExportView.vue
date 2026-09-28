@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useTrafficStore } from '../stores/trafficStore'
 import { useAuthStore } from '../stores/authStore'
 import { generateLua } from '../utils/LuaGenerator'
+import { buildSequence, buildRedStates } from '../utils/sequence'
 import { APPROACHES } from '../utils/conflicts'
 
 const store = useTrafficStore()
@@ -39,143 +40,59 @@ const savePreset = () => {
   projectName.value = ''
 }
 
-// Simulación State
-const currentPhaseIndex = ref(0)
-const currentColor = ref('Red') // 'Green', 'Yellow', 'Red', 'SafeRed'
-const timeRemaining = ref(0)
-let timer = null
-
 const copyToClipboard = () => {
   navigator.clipboard.writeText(luaCode.value)
   copied.value = true
   setTimeout(() => copied.value = false, 2000)
 }
 
-const activeSignals = computed(() => {
-  if (store.phases.length === 0) return []
-  return store.phases[currentPhaseIndex.value]?.signals || []
-})
+// Simulación: reproduce los mismos pasos que ejecuta el Lua exportado
+const steps = computed(() => buildSequence(store))
+const redStates = computed(() => buildRedStates(store.phases))
+const stepIndex = ref(0)
+const timeRemaining = ref(0)
+let timer = null
 
-// Simular el ciclo de semáforos
-const runSimulation = async () => {
-  if (store.phases.length === 0) return
+const currentStep = computed(() => steps.value[stepIndex.value] || null)
+const currentPhaseIndex = computed(() => currentStep.value?.phaseIndex ?? 0)
 
-  const phase = store.phases[currentPhaseIndex.value]
-  
-  let skipYellowRed = false
-  if (store.hardwareModel === 'CTe 05') {
-    const activeSigs = store.phases[currentPhaseIndex.value]?.signals || []
-    const nextPhase = store.phases[(currentPhaseIndex.value + 1) % store.phases.length]
-    if (nextPhase && nextPhase.signals) {
-      activeSigs.forEach(sig => {
-        if (sig.type === 'Left' && sig.lights) {
-          const ids = sig.lights.split(',').map(l=>parseInt(l.trim()))
-          nextPhase.signals.forEach(ns => {
-            if ((ns.type === 'Full' || ns.type === 'Straight') && ns.lights) {
-              const nids = ns.lights.split(',').map(l=>parseInt(l.trim()))
-              if (ids.some(id => nids.includes(id))) {
-                skipYellowRed = true
-              }
-            }
-          })
-        }
-      })
-    }
-  }
-
-  // Verde
-  if (skipYellowRed && phase.greenTime > 7) {
-    currentColor.value = 'Green'
-    timeRemaining.value = phase.greenTime - 7
-    await waitSecs(phase.greenTime - 7)
-    
-    currentColor.value = 'GreenBlink'
-    timeRemaining.value = 7
-    await waitSecs(7)
-  } else {
-    currentColor.value = 'Green'
-    timeRemaining.value = phase.greenTime
-    await waitSecs(phase.greenTime)
-  }
-  
-  if (!skipYellowRed) {
-    // Amarillo
-    currentColor.value = 'Yellow'
-    timeRemaining.value = store.globalSettings.globalYellowTime
-    await waitSecs(store.globalSettings.globalYellowTime)
-
-    // Rojo
-    currentColor.value = 'Red'
-    timeRemaining.value = store.globalSettings.globalRedTime
-    await waitSecs(store.globalSettings.globalRedTime)
-  }
-
-  // Siguiente Fase
-  currentPhaseIndex.value = (currentPhaseIndex.value + 1) % store.phases.length
-  
-  if (timer) runSimulation() // Continuar loop
+const startStep = (index) => {
+  stepIndex.value = index
+  timeRemaining.value = steps.value[index]?.duration ?? 0
 }
 
-const waitSecs = (secs) => {
-  return new Promise(resolve => {
-    let s = secs
-    const interval = setInterval(() => {
-      s--
-      timeRemaining.value = s
-      if (s <= 0) {
-        clearInterval(interval)
-        resolve()
-      }
-    }, 1000)
-    store._currentInterval = interval
-  })
+const tick = () => {
+  if (steps.value.length === 0) return
+  timeRemaining.value--
+  if (timeRemaining.value <= 0) startStep((stepIndex.value + 1) % steps.value.length)
 }
 
 onMounted(() => {
   luaCode.value = generateLua(store)
-  timer = true
-  runSimulation()
+  startStep(0)
+  timer = setInterval(tick, 1000)
 })
 
 onUnmounted(() => {
-  timer = false
-  if (store._currentInterval) clearInterval(store._currentInterval)
+  clearInterval(timer)
 })
 
-const getLightColor = (zoneIds) => {
-  const signal = activeSignals.value.find(s => {
-    if (!s.lights) return false
-    const signalIds = s.lights.split(',').map(l=>parseInt(l.trim()))
-    return signalIds.some(id => zoneIds.includes(id))
-  })
-  
-  if (signal) {
-    let isTransitioningLeft = false
-    if (store.hardwareModel === 'CTe 05' && signal.type === 'Left') {
-      const nextPhase = store.phases[(currentPhaseIndex.value + 1) % store.phases.length]
-      if (nextPhase && nextPhase.signals) {
-        isTransitioningLeft = nextPhase.signals.some(ns => {
-          if ((ns.type === 'Full' || ns.type === 'Straight') && ns.lights) {
-            const nextIds = ns.lights.split(',').map(l=>parseInt(l.trim()))
-            return nextIds.some(id => zoneIds.includes(id))
-          }
-          return false
-        })
-      }
-    }
+const GREEN_ASPECTS = ['Green', 'StraightGreen', 'GreenArrowLeft', 'GreenArrowRight', 'GreenArrowUTurn', 'Cross']
+const LIGHT_CLASSES = {
+  green: 'bg-accent-green shadow-[0_0_15px_rgba(34,197,94,0.6)]',
+  yellow: 'bg-yellow-400 shadow-[0_0_25px_rgba(250,204,21,1)] scale-110',
+  red: 'bg-accent-red shadow-[0_0_10px_rgba(239,68,68,0.6)]'
+}
 
-    if (currentColor.value === 'Green') return 'bg-accent-green shadow-[0_0_15px_rgba(34,197,94,0.6)]'
-    if (currentColor.value === 'GreenBlink') {
-      if (isTransitioningLeft) return 'bg-accent-green shadow-[0_0_15px_rgba(34,197,94,0.6)] animate-pulse'
-      return 'bg-accent-green shadow-[0_0_15px_rgba(34,197,94,0.6)]'
-    }
-    
-    if (currentColor.value === 'Yellow') {
-      return 'bg-yellow-400 shadow-[0_0_25px_rgba(250,204,21,1)] scale-110'
-    }
+// Igual que setAll() del Lua: una luz que no está en el paso actual muestra su rojo
+const getLightColor = ([id]) => {
+  const aspects = currentStep.value?.states[id] || [redStates.value[id] || 'Red']
+  const base = aspects.map(a => a.replace(/_Blink$/, ''))
+  if (base.some(a => GREEN_ASPECTS.includes(a))) {
+    return LIGHT_CLASSES.green + (aspects.some(a => a.endsWith('_Blink')) ? ' animate-pulse' : '')
   }
-  
-  return 'bg-accent-red shadow-[0_0_10px_rgba(239,68,68,0.6)]'
+  if (base.includes('Yellow')) return LIGHT_CLASSES.yellow
+  return LIGHT_CLASSES.red
 }
 
 const getSignalType = (id) => {
@@ -333,7 +250,18 @@ const physicalSides = computed(() => {
           {{ copied ? 'Copiado!' : 'Copiar' }}
         </button>
       </div>
-      
+
+      <div v-if="store.validationErrors.length" class="px-4 py-3 border-b border-amber-500/30 bg-amber-500/10 shrink-0">
+        <p class="text-sm font-bold text-amber-300 flex items-center gap-2">
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
+          Este código tiene posibles colisiones
+        </p>
+        <ul class="mt-1 text-xs text-slate-300 space-y-0.5">
+          <li v-for="(error, idx) in store.validationErrors" :key="idx">{{ error }}</li>
+        </ul>
+        <p class="mt-1 text-xs text-slate-400">Van también como comentario al inicio del script. Revísalas en el paso de Fases antes de cargarlo en el cruce.</p>
+      </div>
+
       <div class="flex-1 relative">
         <div class="absolute inset-0 overflow-auto p-4 bg-[#06090e] font-mono text-xs text-slate-300">
           <pre><code>{{ luaCode }}</code></pre>
