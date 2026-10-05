@@ -1,11 +1,14 @@
 import { buildSequence, buildRedStates } from './sequence'
 import { getLightApproaches, findPhaseConflicts, resolveMainAxis, MAIN_AXES } from './conflicts'
+import { activeCounters, buildCountersLua, buildMainWithCounters } from './counters'
 
 export function generateLua(store) {
   const settings = store.globalSettings
   const steps = buildSequence(store)
   const nightReduced = settings.nightModeEnabled && settings.nightModeAction !== 'blink'
   const approaches = getLightApproaches(store)
+  const counters = activeCounters(store)
+  const hasCounters = counters.length > 0
 
   let phasesData = 'local SEQUENCE = {\n'
   store.phases.forEach((phase, index) => {
@@ -83,7 +86,7 @@ local component = require("component")
 local traffic = component.traffic_light_card
 local os = require("os")
 local sides = require("sides")
-local colors = require("colors")
+local colors = require("colors")${hasCounters ? '\nlocal computer = require("computer")' : ''}
 
 local rs = nil
 if component.isAvailable("redstone") then
@@ -143,10 +146,10 @@ end
 
 ${phasesData}
 
-${redStatesData}
+${redStatesData}${hasCounters ? `\n${buildCountersLua(counters).trimEnd()}` : ''}
 
 os.sleep(1)
-setBundledOutput(colors.cyan, 200)
+setBundledOutput(colors.cyan, 200)${hasCounters ? '\nblankCounters()' : ''}
 
 ${store.hardwareModel === 'CTe 05' ? `
 -- Secuencia Inicial (CTe 05)
@@ -166,7 +169,7 @@ os.sleep(1)
 
 ${nightModeLua}
 
-local function main()
+${hasCounters ? buildMainWithCounters(settings) : `local function main()
   while true do
 ${store.globalSettings.nightModeEnabled ? `    if isNightMode() then
 ${store.globalSettings.nightModeAction === 'blink' ? `      applyNightBlink()
@@ -191,9 +194,9 @@ ${store.globalSettings.nightModeAction === 'blink' ? `      applyNightBlink()
 ${store.globalSettings.nightModeEnabled ? `    end` : ''}
   end
 end
-
+`}
 local success, err = pcall(main)
-if not success then
+if not success then${hasCounters ? '\n  blankCounters()' : ''}
   local errorMsg = tostring(err)
   if string.find(errorMsg, "interrupted") then
     print("\\n[!] Interrupcion manual detectada. Asegurando cruce.")

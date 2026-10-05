@@ -158,4 +158,33 @@ describe('trafficStore', () => {
       expect(store.validationErrors).toEqual([])
     })
   })
+  describe('contadores', () => {
+    it('asigna A, B y C, admite varios por semáforo y no pasa de tres', () => {
+      store.addCounter(1, 'Fases 1 y 2')
+      store.addCounter(1)
+      store.addCounter(3)
+      store.addCounter(4)
+      expect(store.counters.map(c => [c.name, c.head])).toEqual([['A', 1], ['B', 1], ['C', 3]])
+    })
+
+    it('reutiliza la letra libre al quitar un contador', () => {
+      store.addCounter(1)
+      store.addCounter(2)
+      store.removeCounter(store.counters[0].id)
+      store.addCounter(3)
+      expect(store.counters.map(c => c.name)).toEqual(['B', 'A'])
+    })
+
+    it('se guardan y se cargan con el proyecto; los proyectos viejos cargan sin contadores', () => {
+      store.addCounter(2, 'Fase 2')
+      store.saveCurrentConfig('Con contadores')
+      store.counters = []
+      store.loadConfig(store.savedConfigs[0].id)
+      expect(store.counters).toMatchObject([{ name: 'A', head: 2, label: 'Fase 2' }])
+
+      delete store.savedConfigs[0].data.counters
+      store.loadConfig(store.savedConfigs[0].id)
+      expect(store.counters).toEqual([])
+    })
+  })
 })

@@ -2,7 +2,8 @@
 import { ref, computed } from 'vue'
 import { useTrafficStore, SIGNAL_TYPES } from '../stores/trafficStore'
 import { APPROACHES, getLegsForDisplay } from '../utils/conflicts'
-import { buildSequence } from '../utils/sequence'
+import { buildSequence, buildRedStates } from '../utils/sequence'
+import { MAX_COUNTERS, counterWarnings } from '../utils/counters'
 import { pedestrianIds } from '../utils/lamps'
 import TimingDiagram from './TimingDiagram.vue'
 import SignalHeadPreview from './SignalHeadPreview.vue'
@@ -12,6 +13,11 @@ const store = useTrafficStore()
 const legOptions = computed(() => getLegsForDisplay(store.intersectionType))
 const sequence = computed(() => buildSequence(store))
 const pedIds = computed(() => pedestrianIds(store.phases))
+// Semáforos que existen en el programa, para elegir cuál sigue cada contador
+const lightIds = computed(() => Object.keys(buildRedStates(store.phases)).map(Number).sort((a, b) => a - b))
+const canAddCounter = computed(() => store.counters.length < MAX_COUNTERS && lightIds.value.length > 0)
+const counterIssues = computed(() => counterWarnings(store))
+const lightLabel = id => `${pedIds.value.has(id) ? 'Peatonal' : 'Luz'} ${id}`
 const showTemplatesModal = ref(false)
 const showRecommended = ref(false)
 const justApplied = ref(false)
@@ -250,6 +256,46 @@ const cancelPreset = () => {
           <SignalHeadPreview :signals="phase.signals" />
         </div>
       </article>
+    </section>
+
+    <!-- Contadores regresivos -->
+    <section class="panel p-5" aria-labelledby="counters-title">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="counters-title" class="text-lg font-bold">Contadores</h2>
+          <p class="mt-1 max-w-2xl text-sm text-paint-dim">Pantalla de 7 segmentos que muestra los segundos que faltan para que un semáforo cambie de color. Varios contadores pueden seguir al mismo semáforo. Máximo {{ MAX_COUNTERS }} por cruce.</p>
+        </div>
+        <button @click="store.addCounter(lightIds[0])" :disabled="!canAddCounter" class="btn-outline">Añadir contador</button>
+      </div>
+
+      <p v-if="store.counters.length === 0" class="mt-4 text-sm text-paint-faint">
+        {{ lightIds.length ? 'Sin contadores: el programa sale igual que siempre.' : 'Añade señales con su número de luz para poder asignar contadores.' }}
+      </p>
+
+      <ul v-else class="mt-4 space-y-2">
+        <li v-for="c in store.counters" :key="c.id" class="flex flex-wrap items-center gap-2">
+          <span class="num flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-asphalt-950 font-semibold text-pole" :aria-label="`Contador ${c.name}`">{{ c.name }}</span>
+          <select v-model.number="c.head" aria-label="Semáforo que sigue" class="field w-auto min-w-[8rem]">
+            <option v-if="!lightIds.includes(c.head)" :value="c.head">Luz {{ c.head }} (no existe)</option>
+            <option v-for="id in lightIds" :key="id" :value="id">{{ lightLabel(id) }}</option>
+          </select>
+          <input
+            type="text"
+            v-model="c.label"
+            maxlength="40"
+            placeholder="Etiqueta (ej. Fases 1 y 2)"
+            aria-label="Etiqueta para el asistente"
+            class="field min-w-[10rem] flex-1"
+          />
+          <button @click="store.removeCounter(c.id)" class="btn-ghost shrink-0 px-2.5 hover:text-lamp-red" :aria-label="`Quitar contador ${c.name}`">
+            <svg viewBox="0 0 16 16" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </li>
+      </ul>
+
+      <ul v-if="counterIssues.length" class="mt-4 space-y-1 text-sm text-lamp-amber" role="status">
+        <li v-for="(issue, idx) in counterIssues" :key="idx">{{ issue }}</li>
+      </ul>
     </section>
   </div>
 </template>

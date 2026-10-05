@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useAuthStore } from './authStore'
 import { getLightApproaches, findPhaseConflicts, parseLightIds, splitIntoGroups } from '../utils/conflicts'
 import { buildSequence } from '../utils/sequence'
+import { MAX_COUNTERS, COUNTER_NAMES } from '../utils/counters'
 
 export { SIGNAL_TYPES } from '../utils/signalTypes'
 
@@ -26,6 +27,7 @@ export const useTrafficStore = defineStore('traffic', {
       nightMainAxis: null // 'NS' | 'EW'; null = según el tipo de cruce
     },
     hardwareModel: 'CTe 05', // 'NPB-54', 'PMB-3312', 'CTe 05', 'DgA3', 'Int-sp'
+    counters: [], // [{ id, name: 'A'|'B'|'C', head: idLuz, label }] contadores regresivos
     savedConfigs: [], // Added to store saved projects
     presets: [], // Store dynamic templates for admins/users
     phases: [
@@ -105,6 +107,16 @@ export const useTrafficStore = defineStore('traffic', {
       this.lightsCount = lightsCount
       this.lightApproaches = { ...lightApproaches }
       this.phases = JSON.parse(JSON.stringify(phases))
+    },
+    // Contadores regresivos: máximo MAX_COUNTERS por cruce, varios pueden seguir al mismo semáforo
+    addCounter(head, label = '') {
+      if (this.counters.length >= MAX_COUNTERS) return
+      const name = COUNTER_NAMES.find(n => !this.counters.some(c => c.name === n))
+      if (!name) return
+      this.counters.push({ id: nextId(), name, head: Number(head), label })
+    },
+    removeCounter(id) {
+      this.counters = this.counters.filter(c => c.id !== id)
     },
     setLightApproach(lightId, leg) {
       this.lightApproaches = { ...this.lightApproaches, [lightId]: leg }
@@ -322,7 +334,8 @@ export const useTrafficStore = defineStore('traffic', {
           lightsCount: this.lightsCount,
           lightApproaches: { ...this.lightApproaches },
           globalSettings: JSON.parse(JSON.stringify(this.globalSettings)),
-          phases: JSON.parse(JSON.stringify(this.phases))
+          phases: JSON.parse(JSON.stringify(this.phases)),
+          counters: JSON.parse(JSON.stringify(this.counters))
         }
       }
       this.savedConfigs.push(newConfig)
@@ -341,6 +354,7 @@ export const useTrafficStore = defineStore('traffic', {
         this.lightApproaches = { ...(config.data.lightApproaches || {}) }
         this.globalSettings = JSON.parse(JSON.stringify(config.data.globalSettings))
         this.phases = JSON.parse(JSON.stringify(config.data.phases))
+        this.counters = JSON.parse(JSON.stringify(config.data.counters || []))
       }
     },
     deleteSavedConfig(id) {

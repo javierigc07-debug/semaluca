@@ -4,6 +4,7 @@ import { useTrafficStore } from '../stores/trafficStore'
 import { useAuthStore } from '../stores/authStore'
 import { generateLua } from '../utils/LuaGenerator'
 import { buildSequence, buildRedStates } from '../utils/sequence'
+import { activeCounters, counterPreview, counterWarnings, generateCountersConfig } from '../utils/counters'
 import { lampState, signalTypeFor, splitSides } from '../utils/lamps'
 import { useCycleClock } from '../utils/useCycleClock'
 import IntersectionMap from './IntersectionMap.vue'
@@ -57,16 +58,31 @@ const copyToClipboard = async () => {
   setTimeout(() => copied.value = false, 2000)
 }
 
-const downloadLua = () => {
-  const blob = new Blob([luaCode.value], { type: 'text/x-lua' })
+const downloadFile = (text, filename) => {
+  const blob = new Blob([text], { type: 'text/x-lua' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = 'semaforos.lua'
+  a.download = filename
   a.click()
   URL.revokeObjectURL(a.href)
 }
+const downloadLua = () => downloadFile(luaCode.value, 'semaforos.lua')
+
+// Contadores: asistente de pantallas, avisos y vista previa de la cuenta
+const configCode = ref('')
+const configCopied = ref(false)
+const copyConfig = async () => {
+  await navigator.clipboard.writeText(configCode.value)
+  configCopied.value = true
+  setTimeout(() => configCopied.value = false, 2000)
+}
+const counters = computed(() => activeCounters(store))
+const counterIssues = computed(() => counterWarnings(store))
+const CLASS_BG = { green: 'bg-lamp-green', yellow: 'bg-lamp-amber', red: 'bg-lamp-red' }
+const CLASS_WORDS = { green: 'verde', yellow: 'ámbar', red: 'rojo' }
 
 const codeLines = computed(() => luaCode.value.split('\n'))
+const configLines = computed(() => configCode.value.split('\n'))
 
 // Simulación: reproduce los mismos pasos que ejecuta el Lua exportado
 const steps = computed(() => buildSequence(store))
@@ -78,10 +94,13 @@ const sides = computed(() => splitSides(store.lightApproachMap, store.phases))
 const lampFor = id => lampState(currentStep.value, redStates.value, id)
 const typeFor = id => signalTypeFor(store.phases, currentPhaseIndex.value, id)
 
+const previews = computed(() => counters.value.map(c => counterPreview(steps.value, c.head)))
+
 const STEP_WORDS = { green: 'en verde', blink: 'flecha intermitente', yellow: 'en ámbar', red: 'despeje en rojo' }
 
 onMounted(() => {
   luaCode.value = generateLua(store)
+  configCode.value = generateCountersConfig(store)
 })
 </script>
 
@@ -167,5 +186,82 @@ onMounted(() => {
         </form>
       </section>
     </div>
+
+    <!-- Contadores -->
+    <section v-if="counters.length" class="flex flex-col gap-6" aria-labelledby="counters-title">
+      <div>
+        <h2 id="counters-title" class="text-2xl font-extrabold tracking-tight">Contadores</h2>
+        <p class="mt-1 max-w-2xl text-paint-dim">Las pantallas no se conocen desde aquí: corre una vez <span class="num">config_contadores.lua</span> en el computador para asignarlas, y reinicia después el semáforo.</p>
+      </div>
+
+      <div v-if="counterIssues.length" class="flex gap-3 rounded-lg border border-pole/40 bg-pole/10 px-4 py-3 text-sm" role="alert">
+        <ul class="space-y-0.5 text-paint">
+          <li v-for="(issue, idx) in counterIssues" :key="idx">{{ issue }}</li>
+        </ul>
+      </div>
+
+      <div class="grid gap-6 lg:grid-cols-2">
+        <!-- Vista previa de la cuenta -->
+        <section class="panel overflow-hidden" aria-labelledby="preview-title">
+          <div class="border-b border-asphalt-700 px-4 py-3">
+            <h3 id="preview-title" class="font-bold">Con qué número arranca cada color</h3>
+            <p class="text-sm text-paint-dim">Segundos mostrados al empezar cada paso. Si el color sigue del paso anterior, la cuenta no se reinicia.</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-left text-paint-dim">
+                  <th scope="col" class="px-4 py-2 font-semibold">Paso</th>
+                  <th v-for="c in counters" :key="c.id" scope="col" class="px-4 py-2 font-semibold">
+                    Contador {{ c.name }} <span class="font-normal text-paint-faint">· luz {{ c.head }}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(step, i) in steps" :key="i" class="border-t border-asphalt-700">
+                  <th scope="row" class="px-4 py-2 text-left font-normal">
+                    <span class="num mr-2 text-paint-faint">{{ i + 1 }}</span>{{ store.phases[step.phaseIndex]?.name || 'Fase' }}
+                    <span class="text-paint-faint">· {{ STEP_WORDS[step.kind] }} · {{ step.duration }} s</span>
+                  </th>
+                  <td v-for="(rows, ci) in previews" :key="ci" class="px-4 py-2">
+                    <span class="flex items-center gap-2">
+                      <span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="CLASS_BG[rows[i].cls]" :title="CLASS_WORDS[rows[i].cls]"></span>
+                      <span class="sr-only">{{ CLASS_WORDS[rows[i].cls] }}</span>
+                      <template v-if="rows[i].restarts">
+                        <span class="num font-semibold">{{ rows[i].value }}</span>
+                      </template>
+                      <template v-else-if="i === 0">
+                        <span class="num text-paint-dim">{{ rows[i].value }}</span>
+                        <span class="text-paint-faint">solo el 1.er ciclo</span>
+                      </template>
+                      <span v-else class="text-paint-faint">continúa</span>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Asistente -->
+        <section class="panel flex min-h-[24rem] flex-col overflow-hidden" aria-labelledby="config-title">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-asphalt-700 px-4 py-3">
+            <div>
+              <h3 id="config-title" class="font-bold">config_contadores.lua</h3>
+              <p class="text-sm text-paint-dim">Guarda las pantallas en <span class="num">/home/contadores.cfg</span></p>
+            </div>
+            <div class="flex gap-2">
+              <button @click="downloadFile(configCode, 'config_contadores.lua')" class="btn-outline">Descargar</button>
+              <button @click="copyConfig" class="btn-outline min-w-[8.5rem]">{{ configCopied ? 'Copiado' : 'Copiar código' }}</button>
+            </div>
+          </div>
+          <div class="relative flex-1">
+            <div class="absolute inset-0 overflow-auto bg-asphalt-950 py-3">
+              <pre class="num text-[13px] leading-6"><code><span v-for="(line, i) in configLines" :key="i" class="flex"><span class="w-12 shrink-0 select-none pr-4 text-right text-paint-faint/60">{{ i + 1 }}</span><span class="whitespace-pre pr-4" :class="line.trim().startsWith('--') ? 'text-paint-faint' : 'text-paint'">{{ line }}</span></span></code></pre>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
   </div>
 </template>
